@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The nightly release (docs/releasing.md, Nightly): when main has anything the last v* tag
-# doesn't, bump the version in a PR, let the merge queue land it, tag it and push the tag,
+# doesn't, bump the version in a PR, let it merge once CI passes, tag it and push the tag,
 # which starts release.yml. When nothing was merged, it does nothing.
 #
 #   scripts/nightly-release.sh            # what the timer runs
@@ -15,9 +15,9 @@ set -euo pipefail
 DRY=0
 [[ "${1:-}" == "--dry-run" ]] && DRY=1
 
-REPO="${GHOST_NIGHTLY_REPO:-heka-vault/ghost}"
+REPO="${GHOST_NIGHTLY_REPO:-detroitpro/ghost}"
 DIR="${GHOST_NIGHTLY_DIR:-$HOME/.cache/ghost-nightly/ghost}"
-WAIT_MERGE_SECS="${GHOST_NIGHTLY_WAIT:-10800}" # three hours for CI and the merge queue
+WAIT_MERGE_SECS="${GHOST_NIGHTLY_WAIT:-10800}" # three hours for CI
 
 say() { printf '%s nightly-release: %s\n' "$(date -Is)" "$*"; }
 fail() {
@@ -67,12 +67,12 @@ else
     run git commit --quiet -am "chore(release): $version"
     run git push --quiet --force origin "$branch"
     if ((DRY)); then
-      say "would open the release PR and queue it"
+      say "would open the release PR and set it to merge"
       exit 0
     fi
     pr="$(gh pr create --repo "$REPO" --head "$branch" --base main \
       --title "chore(release): $version" \
-      --body "The nightly release: $new commit(s) merged since ${last:-the start}. Merged by the queue once CI passes, then tagged \`v$version\` by \`scripts/nightly-release.sh\`." |
+      --body "The nightly release: $new commit(s) merged since ${last:-the start}. Merged once CI passes, then tagged \`v$version\` by \`scripts/nightly-release.sh\`." |
       grep -oE '[0-9]+$')"
     say "opened #$pr"
   else
@@ -81,7 +81,7 @@ else
   ((DRY)) && exit 0
   gh pr merge "$pr" --repo "$REPO" --auto --merge >/dev/null 2>&1 ||
     gh pr merge "$pr" --repo "$REPO" --auto >/dev/null ||
-    fail "couldn't queue #$pr"
+    fail "couldn't set #$pr to merge"
 
   waited=0
   while :; do

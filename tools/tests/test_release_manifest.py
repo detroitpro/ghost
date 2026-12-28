@@ -18,7 +18,7 @@ rm = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = rm
 _spec.loader.exec_module(rm)
 
-BASE = "https://github.com/heka-vault/ghost/releases/download/v2026.11.1"
+BASE = "https://github.com/detroitpro/ghost/releases/download/v2026.11.1"
 NOW = dt.datetime(2026, 11, 13, 12, 0, tzinfo=dt.UTC)
 
 

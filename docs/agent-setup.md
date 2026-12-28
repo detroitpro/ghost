@@ -2,7 +2,7 @@
 
 You are a coding agent (Claude Code, Codex, Cursor or another) on a person's Linux computer.
 They asked you to set up Ghost, a 100% local dictation companion for Linux
-(<https://heyghost.app>, source at <https://github.com/heka-vault/ghost>). Read all of this
+(<https://github.com/detroitpro/ghost>). Read all of this
 before you run anything. Do the steps in order. Each step gives the exact command, run as the
 person's own user, and what a correct result looks like.
 
@@ -60,14 +60,14 @@ Read the result:
 
 ```bash
 dir=$(mktemp -d) && chmod 755 "$dir" && cd "$dir" &&
-curl -fsSL https://api.github.com/repos/heka-vault/ghost/releases/latest -o release.json &&
+curl -fsSL https://api.github.com/repos/detroitpro/ghost/releases/latest -o release.json &&
 read -r tag name size sha url < <(python3 -I -c '
 import json, sys
 r = json.load(open(sys.argv[1]))
 a = next(a for a in r["assets"] if a["name"].endswith(sys.argv[2]))
 print(r["tag_name"], a["name"], a["size"], a["digest"].removeprefix("sha256:"), a["browser_download_url"])
 ' release.json _amd64.deb) &&
-case "$url" in https://github.com/heka-vault/ghost/releases/download/*) ;; *) echo "unexpected URL: $url"; false;; esac &&
+case "$url" in https://github.com/detroitpro/ghost/releases/download/*) ;; *) echo "unexpected URL: $url"; false;; esac &&
 echo "release $tag: $name, $((size / 1000000)) MB" &&
 curl -fL --progress-bar -o "$name" "$url" &&
 echo "$sha  $name" | sha256sum -c - &&

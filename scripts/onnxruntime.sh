@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ONNX Runtime 1.24.4, the build the Python daemon ran and the one every model is bit-exact
-# on (heka-vault/ghost#39, W5): fetched once from Microsoft's NuGet package, pinned by
+# on (detroitpro/ghost#39, W5): fetched once from Microsoft's NuGet package, pinned by
 # SHA-256, into Ghost's cache, where `ghost_infer::runtime` finds it for `cargo nextest`,
 # `make dev` and `ghostd` outside the bundle. `ort` is built with `load-dynamic`
 # (Cargo.toml), so no library is linked at build time and none is downloaded by the crate.

@@ -111,7 +111,7 @@ resources in `/usr/lib/heka-ghost-desktop/` (`onnxruntime/libonnxruntime.so.1.24
 
 ## The update key
 
-Installed releases check `https://github.com/heka-vault/ghost/releases/latest/download/latest.json`
+Installed releases check `https://github.com/detroitpro/ghost/releases/latest/download/latest.json`
 at launch and daily (**Settings › Privacy & App › Check for updates automatically**). Updates
 are signed with a passwordless minisign key pair:
 

@@ -4,7 +4,7 @@ Thanks for trying Ghost and helping make local Linux dictation better.
 
 ## Filing an issue
 
-Open an issue on [GitHub](https://github.com/heka-vault/ghost/issues). Say what you did, what
+Open an issue on [GitHub](https://github.com/detroitpro/ghost/issues). Say what you did, what
 you expected, and what happened, and include:
 
 - **Your machine:** distribution and version, desktop environment (GNOME, KDE, Sway, Hyprland,

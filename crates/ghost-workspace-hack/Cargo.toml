@@ -107,7 +107,8 @@ bitflags = { version = "2", default-features = false, features = ["serde"] }
 crossbeam-utils = { version = "0.8", default-features = false, features = ["std"] }
 futures-executor = { version = "0.3" }
 futures-lite = { version = "2" }
-getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
+getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
+getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["sys_rng"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "xdp"] }
 nix = { version = "0.31", features = ["feature", "hostname", "net", "signal", "uio"] }
@@ -123,7 +124,7 @@ zeroize = { version = "1", features = ["derive"] }
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["serde"] }
 cc = { version = "1", default-features = false, features = ["parallel"] }
-getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
+getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["sys_rng"] }
 smallvec = { version = "1", default-features = false, features = ["union"] }
 
 ### END HAKARI SECTION

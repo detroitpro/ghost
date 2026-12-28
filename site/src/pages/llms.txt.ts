@@ -2,7 +2,7 @@
  * /llms.txt: what Ghost is in a few lines, for a model that lands on the site, with links to
  * the live docs. /agents.md (docs/agent-setup.md) sets up the Ghost app and daemon.
  */
-const REPO = "https://github.com/heka-vault/ghost";
+const REPO = "https://github.com/detroitpro/ghost";
 
 const text = `# Ghost
 

@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-[![ci](https://github.com/heka-vault/ghost/actions/workflows/ci.yml/badge.svg)](https://github.com/heka-vault/ghost/actions/workflows/ci.yml)
+[![ci](https://github.com/detroitpro/ghost/actions/workflows/ci.yml/badge.svg)](https://github.com/detroitpro/ghost/actions/workflows/ci.yml)
 
-**Ghost is a fast, 100% local dictation companion for Linux** ([heyghost.app](https://heyghost.app)). Hold or tap one key in any
+**Ghost is a fast, 100% local dictation companion for Linux**. Hold or tap one key in any
 application, speak naturally, and Ghost transcribes locally on your machine and inserts the
 text directly at your cursor. Linux only, open source, MIT.
 
@@ -67,9 +67,8 @@ text directly at your cursor. Linux only, open source, MIT.
 ### Install a Release
 
 Ghost ships as a `.deb` (Ubuntu 24.04 / 26.04, Debian 13) and an x86-64 AppImage. Download
-the latest release from [GitHub Releases](https://github.com/heka-vault/ghost/releases/latest), or
-let your coding agent follow [docs/agent-setup.md](docs/agent-setup.md) (also served at
-<https://heyghost.app/agents.md>).
+the latest release from [GitHub Releases](https://github.com/detroitpro/ghost/releases/latest), or
+let your coding agent follow [docs/agent-setup.md](docs/agent-setup.md).
 
 For instant native UTF-8 cursor insertion and exact caret anchoring on Wayland (GNOME 48–50),
 install the optional GNOME Shell helper from a checkout:

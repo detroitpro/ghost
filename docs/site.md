@@ -1,7 +1,11 @@
 # The site: heyghost.app
 
-`site/` is Ghost's public website, a zero-JavaScript static Astro page deployed to GitHub Pages
-at <https://heyghost.app>. Detailed documentation stays in this repository and the page links to
+**Not published since 2026-12-28.** The source stays here; its deploy workflow and GitHub Pages are
+off, and heyghost.app redirects to this repository (`/agents.md` to `docs/agent-setup.md`). To bring it
+back, restore `.github/workflows/site.yml` from history and turn Pages on.
+
+`site/` is Ghost's public website, a zero-JavaScript static Astro page that was deployed to GitHub
+Pages at <https://heyghost.app>. Detailed documentation stays in this repository and the page links to
 it.
 
 ## Structure
@@ -51,7 +55,7 @@ pnpm --filter @ghost/site site:budget  # enforces first-paint and image weight c
   ships unchanged in `site/dist/`, `dist/agents.md` equals `docs/agent-setup.md` byte-for-byte,
   `dist/llms.txt` links to `https://heyghost.app/agents.md`, the home page includes
   `site/src/agent-prompt.txt`, carries zero `<script>` tags, has no stale references or
-  versioned release download URLs, and every `github.com/heka-vault/ghost/blob/main/...` link
+  versioned release download URLs, and every `github.com/detroitpro/ghost/blob/main/...` link
   exists in the repository.
 - **`site/scripts/budget.mjs`** (`site:budget`): fails the build if:
   - First paint (HTML + CSS + preloaded font + local hero images, gzip level 9 for text and raw
@@ -61,7 +65,7 @@ pnpm --filter @ghost/site site:budget  # enforces first-paint and image weight c
 
 ## Deploying
 
-`.github/workflows/site.yml` runs `site:check`, `site:build`, `site:verify`, and `site:budget`
+How it worked until 2026-12-28: `.github/workflows/site.yml` ran `site:check`, `site:build`, `site:verify`, and `site:budget`
 on pull requests and pushes to `main` touching `site/`, `packages/ui/`, `docs/screenshots/`, or
-`docs/agent-setup.md`. Pushes to `main` (and manual `workflow_dispatch` runs on `main`) deploy
+`docs/agent-setup.md`. Pushes to `main` (and manual `workflow_dispatch` runs on `main`) deployed
 `site/dist` to GitHub Pages via `actions/deploy-pages`.

@@ -54,7 +54,7 @@ and the Tauri shell crate under `apps/desktop/src-tauri`:
 - **`packages/client-ts`**: Generated TypeScript schema (`schema.d.ts`) and typed `GhostClient`.
 - **`packages/ui`**: Shared Ghost provider, live dictation store (`dictationLive.ts`), format
   helpers, and Ghost mark/mascot (`mark.ts`, `wisp.ts`, `figure.ts`).
-- **`site`**: Zero-JS static Astro marketing site (`https://heyghost.app`), serving
+- **`site`**: Zero-JS static Astro site, not published since 2026-12-28 (`docs/site.md`), serving
   `docs/agent-setup.md` at `/agents.md` and `llms.txt` at `/llms.txt`.
 - **`tools`**: Version synchronization (`tools/version.py`), licence manifest generator
   (`tools/licences.py`), release manifest generator (`tools/release_manifest.py`), and pytest

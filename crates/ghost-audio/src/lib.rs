@@ -1,4 +1,4 @@
-//! Ghost's audio engine (ADR 0039; W4 of heka-vault/ghost#39): the echo-cancelled
+//! Ghost's audio engine (ADR 0039; W4 of detroitpro/ghost#39): the echo-cancelled
 //! microphone, playback with the thinking sound mixed under speech, the chime, and the
 //! music ducking, all on PipeWire through the project's own binding. It replaces the
 //! Python daemon's `ghost_voice.transport` (a sounddevice port of Pipecat's PyAudio

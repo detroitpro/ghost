@@ -3,7 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The merge queue tests what will land: queued pull requests together, on top of main.
+  # No merge queue since 2026-12-28 (GitHub has them for organizations only), so this never fires:
+  # a pull request's own checks gate it, and the nightly release's pull request changes Cargo.toml,
+  # which runs the full suite before anything ships.
   merge_group:
 
 permissions:

@@ -52,7 +52,7 @@ for (const page of [home, llms]) {
   const file = page.match(/releases\/(?:latest\/)?download\/[^"\s)]*/);
   if (file) problems.push(`a link names a versioned release file (${file[0]}): link releases/latest instead`);
 
-  for (const m of page.matchAll(/github\.com\/heka-vault\/ghost\/blob\/main\/([^"#\s)]+)/g)) {
+  for (const m of page.matchAll(/github\.com\/detroitpro\/ghost\/blob\/main\/([^"#\s)]+)/g)) {
     if (!existsSync(join(repo, m[1]))) problems.push(`broken repository link: ${m[1]} does not exist`);
   }
 }

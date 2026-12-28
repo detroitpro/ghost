@@ -1,4 +1,4 @@
-//! Where ONNX Runtime's library is (heka-vault/ghost#39, W10). `ort` loads the library at
+//! Where ONNX Runtime's library is (detroitpro/ghost#39, W10). `ort` loads the library at
 //! run time (`load-dynamic` in the workspace's Cargo.toml), and the one Ghost runs is
 //! 1.24.4, the build the Python daemon ran: on it every model is bit-exact with the oracle
 //! (`tests/parity.rs`), where the crate's own download, 1.31.0, moves the int8 kernels and

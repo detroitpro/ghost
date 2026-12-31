@@ -1,5 +1,7 @@
 # The site: heyghost.app
 
+This is the old page, about the Rust version. A new one takes its place.
+
 **Not published since 2026-12-28.** The source stays here; its deploy workflow and GitHub Pages are
 off, and heyghost.app redirects to this repository (`/agents.md` to `docs/agent-setup.md`). To bring it
 back, restore `.github/workflows/site.yml` from history and turn Pages on.
@@ -18,8 +20,8 @@ it.
   `@fontsource-variable/jetbrains-mono`), and light/dark theming via `prefers-color-scheme`.
 - **`site/src/layouts/Base.astro`**: Shared `<head>`, canonical URL, preloaded Inter latin
   subset, SVG/ICO favicons, and Open Graph / Twitter Card metadata pointing to `/og.jpg`.
-- **`site/src/components/Wordmark.astro`**: Inlines Ghost's 32 px Wisp chip from `@ghost/ui`
-  (`markSvg`) once in the header and references it via `<use>` in the footer.
+- **`site/src/components/Wordmark.astro`**: Inlines Ghost's 32 px Wisp chip from
+  `src/brand/mark.ts` (`markSvg`) once in the header and references it via `<use>` in the footer.
 - **`site/src/pages/agents.md.ts`**: Serves `docs/agent-setup.md` byte-for-byte as Markdown at
   `https://heyghost.app/agents.md`.
 - **`site/src/pages/llms.txt.ts`**: Serves a concise plain-text summary at `/llms.txt` pointing
@@ -32,7 +34,7 @@ it.
   - `favicon.ico`, `apple-touch-icon.png`
   - `og.jpg` (1200×630 dark-mode Open Graph card, < 80 KB)
   - `media/dictation-bubble.webp` (hero screenshot of the floating dictation bubble, copied
-    from `docs/screenshots/dictation-bubble.webp`)
+    from the old README)
   - `oauth/client.json` (published at `https://heyghost.app/oauth/client.json`)
 
 Nothing on the site fetches third-party resources, sets cookies, runs analytics, or ships
@@ -41,15 +43,15 @@ filename).
 
 ## Local Commands
 
-`site` is a member of the pnpm workspace (`@ghost/site`) with its own scripts so root
-`pnpm build` / `pnpm test` stay focused on the desktop app:
+In `site/`, which has its own `package.json` and lock file:
 
 ```bash
-pnpm --filter @ghost/site dev          # http://localhost:4321
-pnpm --filter @ghost/site site:check   # TypeScript typecheck
-pnpm --filter @ghost/site site:build   # builds static output into site/dist/
-pnpm --filter @ghost/site site:verify  # checks public/, /agents.md, /llms.txt, zero <script>, and repo links
-pnpm --filter @ghost/site site:budget  # enforces first-paint and image weight ceilings
+pnpm install
+pnpm dev          # http://localhost:4321
+pnpm site:check   # TypeScript typecheck
+pnpm site:build   # builds static output into site/dist/
+pnpm site:verify  # checks public/, /agents.md, /llms.txt, zero <script>, and repo links
+pnpm site:budget  # enforces first-paint and image weight ceilings
 ```
 
 ## Verification & Budget
@@ -69,6 +71,5 @@ pnpm --filter @ghost/site site:budget  # enforces first-paint and image weight c
 ## Deploying
 
 How it worked until 2026-12-28: `.github/workflows/site.yml` ran `site:check`, `site:build`, `site:verify`, and `site:budget`
-on pull requests and pushes to `main` touching `site/`, `packages/ui/`, `docs/screenshots/`, or
-`docs/agent-setup.md`. Pushes to `main` (and manual `workflow_dispatch` runs on `main`) deployed
+on pull requests and pushes to `main` touching `site/` or `docs/agent-setup.md`. Pushes to `main` (and manual `workflow_dispatch` runs on `main`) deployed
 `site/dist` to GitHub Pages via `actions/deploy-pages`.

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
-import json
 import shutil
 import subprocess
 import sys
@@ -31,36 +30,10 @@ def _toml(path: str) -> dict:
         return tomllib.load(f)
 
 
-def _json(path: str) -> dict:
-    return json.loads((ROOT / path).read_text())
-
-
 def every_copy() -> dict[str, str]:
     """What each copy says, read as its format says to."""
-    out: dict[str, str] = {}
-    out["tools/pyproject.toml"] = _toml("tools/pyproject.toml")["project"]["version"]
     lock = {pkg["name"]: pkg["version"] for pkg in _toml("uv.lock")["package"]}
-    for name in version_script.WORKSPACE:
-        out[f"uv.lock {name}"] = lock[name]
-    for p in (
-        "package.json",
-        "apps/desktop/package.json",
-        "packages/client-ts/package.json",
-        "packages/ui/package.json",
-        "apps/desktop/src-tauri/tauri.conf.json",
-    ):
-        out[p] = _json(p)["version"]
-    out["Cargo.toml"] = _toml("Cargo.toml")["workspace"]["package"]["version"]
-    out["apps/desktop/src-tauri/Cargo.toml"] = _toml("apps/desktop/src-tauri/Cargo.toml")[
-        "package"
-    ]["version"]
-    cargo = _toml("Cargo.lock")["package"]
-    # Every package of the workspace's own (no source): `cargo --locked` refuses a lock file
-    # in which one of them is not at its manifest's version (#120).
-    for p in cargo:
-        if "source" not in p:
-            out[f"Cargo.lock:{p['name']}"] = p["version"]
-    return out
+    return {"uv.lock": lock["ghost"]}
 
 
 def test_every_copy_says_the_root_version():
@@ -70,34 +43,8 @@ def test_every_copy_says_the_root_version():
     assert version_script.disagreeing() == []
 
 
-def test_every_workspace_package_in_cargo_lock_is_written():
-    """A new crate is added to the version script, or its lock entry stays behind (#120)."""
-    own = {p["name"] for p in _toml("Cargo.lock")["package"] if "source" not in p}
-    assert own == {*version_script.CRATES, version_script.SHELL}
-
-
 def test_the_version_is_a_date_version():
     version_script.parse(version_script.current())
-
-
-def test_no_manifest_is_left_out():
-    """A new package.json, pyproject.toml, Cargo.toml or build.gradle of Ghost’s (the root, apps/,
-    packages/, tools/) must be one of the script's copies."""
-    try:
-        files = subprocess.run(
-            ["git", "-C", str(ROOT), "ls-files"], check=True, capture_output=True, text=True
-        ).stdout.split()
-    except (OSError, subprocess.CalledProcessError):
-        pytest.skip("not a git checkout")
-    manifests = {
-        f
-        for f in files
-        if (ROOT / f).exists()
-        and Path(f).name in {"package.json", "pyproject.toml", "Cargo.toml", "build.gradle"}
-        and (Path(f).parent == Path(".") or f.startswith(("apps/", "packages/", "tools/")))
-    }
-    known = {c.path for c in version_script.COPIES} | {version_script.SOURCE}
-    assert manifests - known == set()
 
 
 @pytest.mark.parametrize(
@@ -136,7 +83,7 @@ def test_set_writes_every_copy_and_nothing_else(tmp_path):
     assert version_script.disagreeing(tmp_path) == []
     for p, text in before.items():
         after = (tmp_path / p).read_text()
-        # One line changed per copy (two in uv.lock), the rest byte for byte.
+        # One line changed per copy, the rest byte for byte.
         changed = [a for a, b in zip(after.splitlines(), text.splitlines(), strict=True) if a != b]
         assert changed and all("2031.2.7" in line for line in changed), p
     assert version_script.set_version("2031.2.7", tmp_path) == []
@@ -197,10 +144,10 @@ def test_release_wants_the_commit_ci_passed_on_main(repo):
 
 
 def test_release_refuses_a_branch_or_a_dirty_tree(repo):
-    (repo / "package.json").write_text((repo / "package.json").read_text() + " ")
+    (repo / "uv.lock").write_text((repo / "uv.lock").read_text() + " ")
     with pytest.raises(version_script.VersionError, match="uncommitted"):
         version_script.release(repo, OCT)
-    _git(repo, "checkout", "-q", "--", "package.json")
+    _git(repo, "checkout", "-q", "--", "uv.lock")
     _git(repo, "switch", "-q", "-c", "feat/x")
     with pytest.raises(version_script.VersionError, match="release from main"):
         version_script.release(repo, OCT)

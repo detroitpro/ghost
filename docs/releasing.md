@@ -2,25 +2,18 @@
 
 Ghost's version is a calendar date: `YYYY.M.N`. `N` counts that month's releases from `0`, so
 the first release of December 2026 is `2026.12.0` and the next is `2026.12.1`. There are no
-leading zeros (`2026.12.0`, never `2026.12.00`), so Cargo, Tauri, npm, and Debian all accept it
-as a standard three-part version. Release tags are `vYYYY.M.N`.
+leading zeros (`2026.12.0`, never `2026.12.00`), so Debian accepts it as a
+standard three-part version. Release tags are `vYYYY.M.N`.
 
-## One Version, Many Copies
+## One Version
 
-The root `pyproject.toml` is the single source of truth. `tools/version.py` syncs every other
-copy and `tools/tests/test_versions.py` fails CI if any copy drifts:
-
-- `tools/pyproject.toml` and workspace entries in `uv.lock` (`ghost`, `ghost-tools`)
-- `package.json`, `apps/desktop/package.json`, `packages/client-ts/package.json`, and
-  `packages/ui/package.json`
-- `Cargo.toml` (`[workspace.package]`, inherited by all crates under `crates/`),
-  `apps/desktop/src-tauri/Cargo.toml`, every workspace package entry in `Cargo.lock`, and
-  `apps/desktop/src-tauri/tauri.conf.json`
+The root `pyproject.toml` has it. `tools/version.py` writes it to `uv.lock` too, and a test fails when the two differ. The packages get
+theirs from there when they are made.
 
 ```bash
 make version                   # show current version, any drift, and next release version
-make version V=next            # write next release version everywhere (fetches tags first)
-make version V=2026.12.8       # write an explicit version everywhere
+make version V=next            # write the next release's version (fetches tags first)
+make version V=2026.12.8       # write this version
 ```
 
 ## Cutting a Release
@@ -84,8 +77,8 @@ signed. It is a minisign key without a password, made by the Rust version's tool
 
 - **Private key**: repository secret `TAURI_SIGNING_PRIVATE_KEY` (used only by `release.yml`,
   never printed or committed).
-- **Public key**: `blood/apps/linux/release.pub`, inside every package. The Rust version has the
-  same one in `tauri.conf.json`, so its installations update to this version.
+- **Public key**: `blood/apps/linux/release.pub`, inside every package. The Rust version had the
+  same one, so its installations update to this version.
 
 To change the key:
 
@@ -98,26 +91,4 @@ To change the key:
 
 A Ghost built from a checkout never replaces itself.
 
-## What Each Build Says It Is
-
-`blood-ghost version` prints the version, or "built from the source". The rest of this page is about the
-Rust version, which isn't released any more.
-
-`ghostd version`, `GET /status`, and **Settings › Privacy & App** report `version` and
-`build: { kind, commit, dirty }`:
-
-- `dev`: checkout build (`make dev`, `make daemon`, `cargo run -p ghostd`).
-- `deploy`: headless `make deploy` runtime under `~/.local/share/ghost/runtime/<commit>/`
-  (`scripts/deploy.sh` writes `bin/ghost-build.json`).
-- `release`: packaged `.deb` or AppImage (`scripts/sidecars.sh` writes
-  `/usr/lib/heka-ghost-desktop/ghost-build.json`).
-
-## Headless Service Deploy & Rollback
-
-For a local systemd user service built from source:
-
-- `make service-install` installs `infra/systemd/ghostd.service`.
-- `make deploy` archives `HEAD`, builds release `ghostd`, runs `ghostd check`, and atomically
-  switches the service drop-in.
-- `make deploy-rollback` switches back to the previous build.
-- `scripts/deploy.sh off` removes the deploy drop-in and returns control to the base unit file.
+`blood-ghost version` prints the version, or "built from the source".

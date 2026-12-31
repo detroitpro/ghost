@@ -1,4 +1,4 @@
-/// Ghost's helper inside GNOME Shell (`apps/desktop/gnome-shell`). It writes text straight at the cursor, any letter,
+/// Ghost's helper inside GNOME Shell (`apps/linux/gnome-helper`). It writes text straight at the cursor, any letter,
 /// all at once, and it knows what kind of field that is. Ghost works without it too.
 namespace desktop
 

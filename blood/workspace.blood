@@ -1,4 +1,4 @@
-/// Ghost in Blood. The Rust version in ../crates and ../apps stays the shipped one until this matches it.
+/// Ghost.
 Workspace {
     toolchain: "0.0.28"
     members: ["packages/*", "apps/*"]

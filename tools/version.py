@@ -11,8 +11,8 @@ The root pyproject.toml is the one source; every other copy is written from it.
   tools/version.py check-tag v…  exit 1 unless the tag names the root's version
   tools/version.py release       tag main's HEAD vYYYY.M.N, after its checks; never pushes
 
-N is the Nth release of the month, from 0, with no leading zeros: Cargo, Tauri, npm and
-Debian all take it as an ordinary three-part version. The next release's version comes
+N is the Nth release of the month, from 0, with no leading zeros: Debian takes it as an
+ordinary three-part version. The next release's version comes
 from today's date and the v* tags that exist. Standard library only.
 """
 
@@ -33,21 +33,6 @@ TAG = re.compile(r"^v(\d{4})\.(1[0-2]|[1-9])\.(0|[1-9]\d*)$")
 MAIN = "main"
 REMOTE = "origin"
 
-WORKSPACE = ("ghost", "ghost-tools")
-# The Cargo workspace's own packages as Cargo.lock names them: the crates that inherit
-# [workspace.package]'s version, and the desktop's shell, which keeps its own copy. A lock
-# entry left at the old version makes `cargo --locked` refuse the file (#120).
-CRATES = (
-    "ghost-api",
-    "ghost-audio",
-    "ghost-core",
-    "ghost-infer",
-    "ghost-llm",
-    "ghost-workspace-hack",
-    "ghostd",
-)
-SHELL = "heka-ghost-desktop"
-
 
 @dataclass(frozen=True)
 class Copy:
@@ -62,33 +47,15 @@ class Copy:
 
 
 def _project_toml(path: str) -> Copy:
-    # The first `version = "..."` line is the [project] (or Cargo [package]) one: each of
-    # these files starts with that table.
+    # The first `version = "..."` line is the [project] one: the file starts with that table.
     return Copy(path, r'\A(?:(?!^version = ).*\n)*?^version = "([^"]*)"$')
-
-
-def _top_json(path: str, indent: int = 2) -> Copy:
-    return Copy(path, rf'^ {{{indent}}}"version": "([^"]*)",?$')
 
 
 def _lock(path: str, name: str) -> Copy:
     return Copy(path, rf'^name = "{re.escape(name)}"\nversion = "([^"]*)"$')
 
 
-COPIES: tuple[Copy, ...] = (
-    _project_toml("tools/pyproject.toml"),
-    *(_lock("uv.lock", name) for name in WORKSPACE),
-    _top_json("package.json"),
-    _top_json("apps/desktop/package.json"),
-    _top_json("packages/client-ts/package.json"),
-    _top_json("packages/ui/package.json"),
-    # The Cargo workspace (the daemon, ADR 0039): its [workspace.package] version is inherited
-    # by the crates under crates/; the shell keeps its own copy; one lock file at the root.
-    _project_toml("Cargo.toml"),
-    _project_toml("apps/desktop/src-tauri/Cargo.toml"),
-    *(_lock("Cargo.lock", name) for name in (*CRATES, SHELL)),
-    _top_json("apps/desktop/src-tauri/tauri.conf.json"),
-)
+COPIES: tuple[Copy, ...] = (_lock("uv.lock", "ghost"),)
 
 
 class VersionError(Exception):
@@ -249,7 +216,7 @@ def main(argv: list[str]) -> int:
         elif cmd == "release":
             tag = release()
             sha = _git("rev-parse", "--short=12", "HEAD")
-            print(f"tagged {tag} at {sha}. Nothing is pushed; to publish the .debs:")
+            print(f"tagged {tag} at {sha}. Nothing is pushed; to publish it:")
             print(f"  git push {REMOTE} {tag}")
         else:
             print(__doc__, file=sys.stderr)

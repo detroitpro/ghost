@@ -6,7 +6,7 @@
  * (`id` names it); a later one passes `use` with that name and only refers to it, so the page
  * carries the drawing once (about 2 KB).
  */
-import { markSvg } from "@ghost/ui/src/mark";
+import { markSvg } from "../brand/mark";
 
 type Props = { id: string; use?: never } | { use: string; id?: never };
 const { id, use } = Astro.props;

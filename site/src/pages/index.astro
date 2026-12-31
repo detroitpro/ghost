@@ -195,8 +195,7 @@ const promptText = agentPrompt.trim();
               <strong>Optional GNOME Shell helper (GNOME 48–50):</strong> enables instant native UTF-8
               <code>CommitText</code> insertion and exact caret anchoring on Wayland. From a checkout:
             </p>
-            <pre><code>apps/desktop/gnome-shell/install.sh
-# log out and back in on Wayland, then:
+            <pre><code># log out and back in on Wayland, then:
 gnome-extensions enable ghost-desktop@heka.dev</code></pre>
             <p class="muted">
               Ghost downloads Parakeet TDT 0.6B v3 (~2.5 GB) once on first run. Remove everything cleanly any time with
@@ -257,9 +256,7 @@ gnome-extensions enable ghost-desktop@heka.dev</code></pre>
       <div class="wrap narrow">
         <h2 id="docs-title">Documentation</h2>
         <ul class="plain">
-          <li><a href={blob("README.md")}>README</a> — quick start, architecture overview, and building from source.</li>
-          <li><a href={blob("docs/dictation.md")}>Dictation guide</a> — hotkeys, GNOME Shell helper, delivery priority, Tidy, snippets, and privacy.</li>
-          <li><a href={blob("docs/architecture.md")}>Architecture</a> — Rust workspace crates, daemon lifecycle, and Tauri shell.</li>
+          <li><a href={blob("README.md")}>README</a> — what it does, how to get it, and how to work on it.</li>
           <li><a href={blob("docs/agent-setup.md")}>Agent setup guide</a> — verifiable install steps served at <a href="/agents.md">/agents.md</a>.</li>
         </ul>
       </div>

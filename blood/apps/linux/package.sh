@@ -31,7 +31,7 @@ put 644 "${KEY:-$here/release.pub}" usr/share/ghost/release.pub
 echo "$version" >"$work/version" && put 644 "$work/version" usr/share/ghost/version && rm "$work/version"
 put 644 "$here/dev.heka.ghost.policy" usr/share/polkit-1/actions/dev.heka.ghost.policy
 for file in extension.js metadata.json; do
-  put 644 "$root/apps/desktop/gnome-shell/ghost-desktop@heka.dev/$file" \
+  put 644 "$here/gnome-helper/ghost-desktop@heka.dev/$file" \
     "usr/share/gnome-shell/extensions/ghost-desktop@heka.dev/$file"
 done
 put 644 "$root/blood/packages/look/icon.svg" "usr/share/icons/hicolor/scalable/apps/$id.svg"

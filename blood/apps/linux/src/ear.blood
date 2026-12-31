@@ -32,7 +32,8 @@ priv fn dictation(microphone: str, w: Wires)
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { pulse.Error } {
     let s = pulse.Sound.open("Ghost")?
     defer pulse.Sound.close(move s)
-    s.listen(pulse.Listen { from: microphone.clone() })?
+    let device = s.microphone(microphone)?
+    s.listen(pulse.Listen { from: device.name.clone(), channel: voice_channel(device) })?
     let samples: Vec<i16> = []
     if !s.hear(mut samples, 3000 * MS)? { fail .TimedOut }
     let _ = w.sounds.send(.Begin)
@@ -57,6 +58,26 @@ priv fn dictation(microphone: str, w: Wires)
     }
 }
 
+/// Microphone arrays that clean up the voice themselves. That voice is on their first channel, and the others are rawer
+/// and much softer, so mixing them in would only add noise.
+priv const ARRAYS: [str; 3] = ["xvf3800", "xvf3000", "respeaker"]
+
+/// The one channel to listen to, or `.None` for all of them mixed.
+priv fn voice_channel(d: pulse.wire.Device) -> Option<u8> {
+    let name = std.text.ascii_lower_str("${d.name} ${d.title}")
+    for array in ARRAYS { if d.channels > 1 && name.contains(array) { return .Some(0) } }
+    .None
+}
+
+test "an array's own clean voice is taken alone" {
+    let webcam = pulse.wire.Device { name: "alsa_input.usb-046d_HD_Webcam.analog-stereo", title: "Webcam", channels: 2, rate: 48000,
+        map: [1, 2], muted: false }
+    assert voice_channel(webcam).is_none()
+    let array = pulse.wire.Device { name: "alsa_input.usb-Seeed_Studio_reSpeaker_XVF3800-00.iec958-stereo", ..webcam.clone() }
+    assert voice_channel(array) == .Some(0)
+    assert voice_channel(pulse.wire.Device { channels: 1, ..array.clone() }).is_none()
+}
+
 /// Reads along, and gives all the words at the end.
 pub fn read(m: tinyasr.Model, v: tinyasr.Vad, w: Wires)
     needs { std.tasks.Tasks } {
@@ -66,7 +87,7 @@ pub fn read(m: tinyasr.Model, v: tinyasr.Vad, w: Wires)
             .Begin | .Forget => { d = tinyasr.Dictation.new() },
             .Piece(samples) => {
                 d.add(v, [x.to_f32() / 32768.0 for x in samples])
-                if d.read_ready(m) { let _ = w.shows.send(.Words(ghost.Words.of(d.text))) }
+                if d.read_ready(m) { let _ = w.news.send(.Words(ghost.Words.of(d.text))) }
             },
             .End => {
                 let _ = w.words.send(ghost.Words.of(d.finish(m)))

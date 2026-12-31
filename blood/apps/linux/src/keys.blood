@@ -10,27 +10,27 @@ pub fn watch_key(app: str, key: str, w: Wires)
     defer w.presses.close()
     let p = desktop.Portal.open(app, false)?
     defer desktop.Portal.close(move p)
-    let session = p.bind("dictate", "Dictate (hold to talk, or tap)", key, desktop.QUESTION)?
+    let bound = p.bind("dictate", "Dictate (hold to talk, or tap)", key, desktop.QUESTION)?
     // One question at a time, and none in the middle of a dictation.
-    let _ = w.wanted.send(.Ask)
+    let _ = w.wanted.send(.Ask(bound.trigger.clone()))
     loop {
-        if p.press(session, "dictate", NEVER)? is .Some(down) {
+        if p.press(bound.session, "dictate", NEVER)? is .Some(down) {
             let _ = w.presses.send(ghost.Press { down, at: std.sys.Clock.now() })
         }
     }
 }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Wish {
-    /// See if we may have Escape. The first time, the desktop asks the user.
-    Ask
+    /// See if we may have Escape. The first time, the desktop asks the user. `key` is the dictation key in its words.
+    Ask { key: str }
     Take
     GiveBack
 }
 
 /// Escape, for as long as each dictation takes. Ghost works without it, so a desktop that can't, or a user who doesn't
 /// want to, is told once and not asked again.
-pub fn watch_escape(app: str, w: Wires)
+pub fn watch_escape(app: str, hello: bool, w: Wires)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     let may = true
     while (try w.wanted.recv()) is .Ok(wish) {
@@ -42,6 +42,8 @@ pub fn watch_escape(app: str, w: Wires)
                 may = false
             },
         }
+        // No more questions from here on.
+        if hello && wish is .Ask(key) { let _ = w.news.send(.Hello(key.clone())) }
     }
 }
 
@@ -50,11 +52,11 @@ priv fn hold_escape(app: str, w: Wires, hold: bool)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { desktop.Refusal } {
     let p = desktop.Portal.open(app, true)?
     defer desktop.Portal.close(move p)
-    let session = p.bind("cancel", "Stop dictating (nothing is kept)", "Escape", desktop.QUESTION)?
+    let bound = p.bind("cancel", "Stop dictating (nothing is kept)", "Escape", desktop.QUESTION)?
     while hold && w.wanted.try_recv() is .Err(.Empty) {
-        if p.press(session, "cancel", 50 * MS)? == .Some(true) { w.escaped.with { p => p.store(true, .Release) } }
+        if p.press(bound.session, "cancel", 50 * MS)? == .Some(true) { w.escaped.with { p => p.store(true, .Release) } }
     }
-    p.end(session)
+    p.end(bound.session)
 }
 
 pub layer Keys(w: Wires): ghost.Key

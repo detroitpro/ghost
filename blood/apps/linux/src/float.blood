@@ -13,6 +13,17 @@ pub enum News {
     /// Everything that was read so far.
     Words { words: ghost.Words }
     End { outcome: ghost.Outcome }
+    /// The key works. In the desktop's words, such as "Press F9".
+    Hello { key: str }
+}
+
+/// What to read in the bubble about it. Empty for nothing.
+priv fn News.message(n: News) -> str {
+    match n {
+        .End(outcome) => outcome.message(),
+        .Hello(key) => if key.is_empty() { "Ghost is ready" } else { "Ghost is ready. $key, hold it, and talk" },
+        _ => "",
+    }
 }
 
 /// Where the picture goes, and at which end of it the card sits.
@@ -63,7 +74,7 @@ pub fn float(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Ne
     loop {
         let first = match next {
             .Some(show) => show.clone(),
-            .None => w.shows.recv() catch { std.sync.ChannelClosed => return },
+            .None => w.news.recv() catch { std.sync.ChannelClosed => return },
         }
         next = .None
         if !opens(first) { continue }
@@ -80,7 +91,7 @@ priv fn opens(s: News) -> bool {
     match s {
         .Mood(mood) => mood != .Resting,
         .Words(_) => false,
-        .End(outcome) => !outcome.message().is_empty(),
+        .End(_) | .Hello(_) => !s.message().is_empty(),
     }
 }
 
@@ -117,15 +128,15 @@ priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
                 .Mood(.Listening) if until > 0 => return .Some(news.clone()),
                 .Mood(next) => mood = next,
                 .Words(all) => if mood != .Resting { words = all.reveal().to_owned() },
-                .End(outcome) => if !outcome.message().is_empty() {
-                    words = outcome.message()
+                .End(_) | .Hello(_) => if !news.message().is_empty() {
+                    words = news.message()
                     until = std.sys.Clock.now() + TOLD
                 },
             }
-            told = match w.shows.try_recv() { .Ok(more) => .Some(more), .Err(_) => .None }
+            told = match w.news.try_recv() { .Ok(more) => .Some(more), .Err(_) => .None }
         }
         let now = std.sys.Clock.now()
-        let going = (mood is .Resting && now >= until) || w.shows.is_closed()
+        let going = (mood is .Resting && now >= until) || w.news.is_closed()
         there = std.f32.clamp(there + (if going { -0.033 } else { 0.033 }) / FADE, 0.0, 1.0)
         if going && there == 0.0 { return .None }
         let heard = w.loud.with { l => l.load(.Relaxed) }
@@ -138,18 +149,18 @@ priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
         o.draw(on.pixels)?
         o.sync()?
         std.tasks.sleep(std.time.Duration { ns: FRAME.to_i64() }) catch { std.tasks.Cancelled => return .None }
-        told = match w.shows.try_recv() { .Ok(more) => .Some(more), .Err(_) => .None }
+        told = match w.news.try_recv() { .Ok(more) => .Some(more), .Err(_) => .None }
     }
 }
 
 pub layer Bubble(w: Wires): ghost.Face needs { std.sys.Stdio } {
     fn show(mood: ghost.Mood) {
         std.sys.Stdio.eprintln("$mood")
-        let _ = w.shows.send(.Mood(mood))
+        let _ = w.news.send(.Mood(mood))
     }
     fn tell(outcome: ghost.Outcome) {
         std.sys.Stdio.eprintln("$outcome")
-        let _ = w.shows.send(.End(outcome))
+        let _ = w.news.send(.End(outcome))
     }
 }
 

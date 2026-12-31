@@ -11,6 +11,8 @@ pub fn watch_key(app: str, key: str, w: Wires)
     let p = desktop.Portal.open(app, false)?
     defer desktop.Portal.close(move p)
     let session = p.bind("dictate", "Dictate (hold to talk, or tap)", key, desktop.QUESTION)?
+    // One question at a time, and none in the middle of a dictation.
+    let _ = w.wanted.send(.Ask)
     loop {
         if p.press(session, "dictate", NEVER)? is .Some(down) {
             let _ = w.presses.send(ghost.Press { down, at: std.sys.Clock.now() })
@@ -18,30 +20,38 @@ pub fn watch_key(app: str, key: str, w: Wires)
     }
 }
 
-/// Takes Escape when `wanted` says true and gives it back when it says false. Ghost works without it, so a desktop that
-/// can't, or a user who doesn't want to, is told once and not asked again.
+@derive(Copy, Eq, Show)
+pub enum Wish {
+    /// See if we may have Escape. The first time, the desktop asks the user.
+    Ask
+    Take
+    GiveBack
+}
+
+/// Escape, for as long as each dictation takes. Ghost works without it, so a desktop that can't, or a user who doesn't
+/// want to, is told once and not asked again.
 pub fn watch_escape(app: str, w: Wires)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
-    let ask = true
-    while (try w.wanted.recv()) is .Ok(want) {
-        if want && ask {
-            hold_escape(app, w) catch {
-                desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("Escape: $what"),
-                desktop.Refusal.Missing | desktop.Refusal.No => {
-                    std.sys.Stdio.eprintln("Escape can't stop a dictation here")
-                    ask = false
-                },
-            }
+    let may = true
+    while (try w.wanted.recv()) is .Ok(wish) {
+        if !may || wish is .GiveBack { continue }
+        hold_escape(app, w, wish is .Take) catch {
+            desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("Escape: $what"),
+            desktop.Refusal.Missing | desktop.Refusal.No => {
+                std.sys.Stdio.eprintln("Escape can't stop a dictation here")
+                may = false
+            },
         }
     }
 }
 
-priv fn hold_escape(app: str, w: Wires)
+/// Takes Escape, and unless `hold` gives it back at once.
+priv fn hold_escape(app: str, w: Wires, hold: bool)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { desktop.Refusal } {
     let p = desktop.Portal.open(app, true)?
     defer desktop.Portal.close(move p)
     let session = p.bind("cancel", "Stop dictating (nothing is kept)", "Escape", desktop.QUESTION)?
-    while w.wanted.try_recv() is .Err(.Empty) {
+    while hold && w.wanted.try_recv() is .Err(.Empty) {
         if p.press(session, "cancel", 50 * MS)? == .Some(true) { w.escaped.with { p => p.store(true, .Release) } }
     }
     p.end(session)
@@ -74,8 +84,8 @@ pub layer Keys(w: Wires): ghost.Key
 pub layer Cancel(w: Wires): ghost.Escape {
     fn take() {
         w.escaped.with { p => p.store(false, .Release) }
-        let _ = w.wanted.send(true)
+        let _ = w.wanted.send(.Take)
     }
     fn pressed() -> bool { w.escaped.with { p => p.load(.Acquire) } }
-    fn give_back() { let _ = w.wanted.send(false) }
+    fn give_back() { let _ = w.wanted.send(.GiveBack) }
 }

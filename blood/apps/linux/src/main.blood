@@ -62,13 +62,19 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
     }
 }
 
+priv const SECOND: i64 = 1_000_000_000
+
 priv fn run(o: Options) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
     let m = tinyasr.Model.load(std.sys.Fs.read(o.model)?)?
     let v = tinyasr.Vad.load(std.sys.Fs.read(o.voice)?)?
+    let pause: i64 = SECOND
     loop {
+        let begin = std.sys.Clock.now()
         let why = serve(o, m, v) catch { e => e }
+        // The longer it doesn't work, the less often we try. After a good minute it's a new problem.
+        pause = if std.sys.Clock.now() - begin > 60_000 * MS { SECOND } else { std.num.min(pause * 2, 30 * SECOND) }
         match why {
             .Missing => {
                 std.sys.Stdio.eprintln("ghost: this desktop has no shortcuts for programs")
@@ -80,7 +86,7 @@ priv fn run(o: Options) -> u8
             },
             .Broken { what } => std.sys.Stdio.eprintln("ghost: $what. Trying again"),
         }
-        std.tasks.sleep(std.time.Duration { ns: 1_000_000_000 }) catch { std.tasks.Cancelled => return 0 }
+        std.tasks.sleep(std.time.Duration { ns: pause }) catch { std.tasks.Cancelled => return 0 }
     }
 }
 

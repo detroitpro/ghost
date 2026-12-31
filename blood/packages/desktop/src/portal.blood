@@ -34,9 +34,9 @@ priv fn refusal(e: dbus.Error) -> Refusal {
         .NoBus => .Missing,
         .TimedOut => .Broken("no answer from the portal"),
         .Broken { what } => .Broken(what.clone()),
-        .Remote { name, .. } => {
+        .Remote { name, message } => {
             let unknown = name.ends_with("UnknownMethod") || name.ends_with("UnknownInterface") || name.ends_with("ServiceUnknown")
-            if unknown { .Missing } else { .Broken(name.clone()) }
+            if unknown { .Missing } else { .Broken("$name: $message") }
         },
     }
 }

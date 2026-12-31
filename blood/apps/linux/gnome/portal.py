@@ -1,7 +1,9 @@
-"""Stands in for the desktop's portal, which asks the user in windows no test can click. It says yes to everything,
-types through GNOME for real, and presses shortcuts when the test says so. With `alone` as its argument there is no GNOME,
-and it keeps what was typed. Written from the portal's own documentation
-and from what GNOME 50 did with the Rust version."""
+"""Stands in for the desktop's portal, which asks the user in windows no test can click.
+
+It says yes to everything, types through GNOME for real, and presses shortcuts when the test says
+so. With `alone` as its argument there is no GNOME, and it keeps what was typed. Written from the
+portal's own documentation and from what GNOME 50 did with the Rust version.
+"""
 
 import sys
 
@@ -15,16 +17,22 @@ HANDLE = '<arg type="o" direction="out"/>'
 SESSION = '<arg type="o" direction="in"/>'
 TEXT = '<arg type="s" direction="in"/>'
 NODE = Gio.DBusNodeInfo.new_for_xml(f"""<node>
-<interface name="org.freedesktop.host.portal.Registry"><method name="Register">{TEXT}{OPTIONS}</method></interface>
+<interface name="org.freedesktop.host.portal.Registry">
+<method name="Register">{TEXT}{OPTIONS}</method>
+</interface>
 <interface name="{PORTAL}.GlobalShortcuts">
 <method name="CreateSession">{OPTIONS}{HANDLE}</method>
-<method name="BindShortcuts">{SESSION}<arg type="a(sa{{sv}})" direction="in"/>{TEXT}{OPTIONS}{HANDLE}</method>
+<method name="BindShortcuts">
+{SESSION}<arg type="a(sa{{sv}})" direction="in"/>{TEXT}{OPTIONS}{HANDLE}
+</method>
 </interface>
 <interface name="{PORTAL}.RemoteDesktop">
 <method name="CreateSession">{OPTIONS}{HANDLE}</method>
 <method name="SelectDevices">{SESSION}{OPTIONS}{HANDLE}</method>
 <method name="Start">{SESSION}{TEXT}{OPTIONS}{HANDLE}</method>
-<method name="NotifyKeyboardKeysym">{SESSION}{OPTIONS}<arg type="i" direction="in"/><arg type="u" direction="in"/></method>
+<method name="NotifyKeyboardKeysym">
+{SESSION}{OPTIONS}<arg type="i" direction="in"/><arg type="u" direction="in"/>
+</method>
 </interface>
 <interface name="{PORTAL}.Session"><method name="Close"/></interface>
 <interface name="dev.ghost.Test">
@@ -50,7 +58,9 @@ def keyboard():
     """GNOME's own way to type, which its real portal uses too."""
     global mutter
     if not mutter:
-        mutter = bus.call_sync(MUTTER, "/org/gnome/Mutter/RemoteDesktop", MUTTER, "CreateSession", None, None, 0, -1)
+        mutter = bus.call_sync(
+            MUTTER, "/org/gnome/Mutter/RemoteDesktop", MUTTER, "CreateSession", None, None, 0, -1
+        )
         mutter = mutter.unpack()[0]
         bus.call_sync(MUTTER, mutter, f"{MUTTER}.Session", "Start", None, None, 0, -1)
     return mutter
@@ -85,7 +95,9 @@ def on_call(_bus, sender, path, interface, member, body, answer):
         return answer.return_value(None)
     if member == "NotifyKeyboardKeysym":
         keys = GLib.Variant("(ub)", (args[2], args[3] == 1))
-        bus.call_sync(MUTTER, keyboard(), f"{MUTTER}.Session", "NotifyKeyboardKeysym", keys, None, 0, -1)
+        bus.call_sync(
+            MUTTER, keyboard(), f"{MUTTER}.Session", "NotifyKeyboardKeysym", keys, None, 0, -1
+        )
         return answer.return_value(None)
     options = args[-1]
     if member == "CreateSession":
@@ -112,5 +124,7 @@ register = getattr(bus, "register_object_with_closures2", bus.register_object)
 for one in NODE.interfaces:
     if one.name != f"{PORTAL}.Session":
         register(PATH, one, on_call, None, None)
-Gio.bus_own_name_on_connection(bus, f"{PORTAL}.Desktop", 0, lambda *_: print("ready", flush=True), None)
+Gio.bus_own_name_on_connection(
+    bus, f"{PORTAL}.Desktop", 0, lambda *_: print("ready", flush=True), None
+)
 sys.exit(GLib.MainLoop().run())

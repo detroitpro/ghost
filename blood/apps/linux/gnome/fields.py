@@ -1,4 +1,7 @@
-"""Two windows to dictate into. Reads which field to focus from standard input, and writes what they hold to a file."""
+"""Two windows to dictate into.
+
+Reads which field to focus from standard input, and writes what they hold to a file.
+"""
 
 import json
 import os
@@ -16,7 +19,11 @@ def save(*_):
     text = {name: field.get_text() for name, field in fields.items()}
     for name, field in fields.items():
         inside = field.get_root().get_focus()
-        if field.get_root().is_active() and inside and (inside is field or inside.is_ancestor(field)):
+        if (
+            field.get_root().is_active()
+            and inside
+            and (inside is field or inside.is_ancestor(field))
+        ):
             text["keyboard"] = name
     GLib.file_set_contents(sys.argv[1], json.dumps(text).encode())
 

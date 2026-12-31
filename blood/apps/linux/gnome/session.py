@@ -29,7 +29,11 @@ def portal(method, *args):
 
 
 def helper(method):
-    return json.loads(call("dev.heka.Ghost.Desktop", "/dev/heka/Ghost/Desktop", "dev.heka.Ghost.Desktop", method)[0])
+    return json.loads(
+        call("dev.heka.Ghost.Desktop", "/dev/heka/Ghost/Desktop", "dev.heka.Ghost.Desktop", method)[
+            0
+        ]
+    )
 
 
 def until(what, seconds=10.0):
@@ -56,7 +60,14 @@ def said():
 
 
 def ended():
-    return said() and said()[-1].split()[0] in ("Written", "Copied", "NothingHeard", "Cancelled", "Secret", "Failed")
+    return said() and said()[-1].split()[0] in (
+        "Written",
+        "Copied",
+        "NothingHeard",
+        "Cancelled",
+        "Secret",
+        "Failed",
+    )
 
 
 def held():
@@ -84,16 +95,27 @@ def focus(name, helped=True):
 
 
 def dictate(during=None):
-    """Holds the key while the recording plays, or its start when something happens `during` it. Gives how it ended, and
-    how long after the key was let go."""
+    """Holds the key while the recording plays, or its start when something happens `during` it.
+
+    Gives how it ended, and how long after the key was let go.
+    """
     before = len(said())
     time.sleep(0.1)  # Down again within 50 ms of up counts as a key that is still held.
     press("dictate", True)
     if not until(lambda: len(said()) > before, 5) or said()[before] != "Listening":
         press("dictate", False)
         return said()[-1], 0
-    play = subprocess.Popen(["pacat", "--raw", "--format=s16le", "--rate=16000", "--channels=1",
-                             "--device=made_up", str(here / "../../read_try/feathers.pcm")])
+    play = subprocess.Popen(
+        [
+            "pacat",
+            "--raw",
+            "--format=s16le",
+            "--rate=16000",
+            "--channels=1",
+            "--device=made_up",
+            str(here / "../../read_try/feathers.pcm"),
+        ]
+    )
     if during:
         time.sleep(1.5)
         during()
@@ -117,8 +139,12 @@ def tap(code):
 
 tap(42)  # The session has no keyboard before its first key: Shift.
 fields_file = work / "fields.json"
-fields = subprocess.Popen([sys.executable, str(here / "fields.py"), str(fields_file)], stdin=subprocess.PIPE,
-                          text=True, env={**os.environ, "GDK_BACKEND": "wayland"})
+fields = subprocess.Popen(
+    [sys.executable, str(here / "fields.py"), str(fields_file)],
+    stdin=subprocess.PIPE,
+    text=True,
+    env={**os.environ, "GDK_BACKEND": "wayland"},
+)
 # The last window to open gets the keyboard.
 until(lambda: fields_file.exists() and held().get("keyboard") == "chat")
 if helper("Where")["overview"]:
@@ -128,16 +154,28 @@ check("the overview is closed", until(lambda: not helper("Where")["overview"]))
 log = work / "ghost.log"
 log.touch()
 ghost = subprocess.Popen(program, stderr=log.open("w"))
-check("asks for the key", until(lambda: "ghost-test binds dictate to F9" in portal("Seen")), portal("Seen"))
+check(
+    "asks for the key",
+    until(lambda: "ghost-test binds dictate to F9" in portal("Seen")),
+    portal("Seen"),
+)
 
-# GTK gives the first text to the wrong one of two windows that opened together, until each had the keyboard once.
+# GTK gives the first text to the wrong one of two windows that opened together, until each had the
+# keyboard once.
 focus("chat")
 focus("text")
 end, took = dictate()
-check("the words are in the text field, all at once", until(lambda: held()["text"] == SAID, 1), end, held())
+check(
+    "the words are in the text field, all at once",
+    until(lambda: held()["text"] == SAID, 1),
+    end,
+    held(),
+)
 check("our helper wrote them", not any(s.startswith("typing") for s in portal("Seen")))
 print(f"     {took:.2f} s after the key was let go")
-check("Escape is ours while dictating", "ghost-test.Cancel binds cancel to Escape" in portal("Seen"))
+check(
+    "Escape is ours while dictating", "ghost-test.Cancel binds cancel to Escape" in portal("Seen")
+)
 check("and free again after", until(lambda: not press("cancel", True), 2))
 
 focus("password")
@@ -150,21 +188,40 @@ end, _ = dictate(lambda: press("cancel", True))
 check("Escape drops it", end == "Cancelled" and not any(texts().values()), end, held())
 
 end, _ = dictate(lambda: tell_fields("password"))
-check("a password field that got the keyboard meanwhile gets nothing", end == "Secret" and not any(texts().values()), end, held())
+check(
+    "a password field that got the keyboard meanwhile gets nothing",
+    end == "Secret" and not any(texts().values()),
+    end,
+    held(),
+)
 
 focus("text")
 end, _ = dictate(lambda: tell_fields("chat"))
-check("nor does another window", not end.startswith("Written") and not any(texts().values()), end, held())
+check(
+    "nor does another window",
+    not end.startswith("Written") and not any(texts().values()),
+    end,
+    held(),
+)
 
 subprocess.run(["gnome-extensions", "disable", "ghost-desktop@heka.dev"], check=True)
 for n in (1, 2):
     focus("text", helped=False)
     end, took = dictate()
     # The app may still be taking in letters.
-    check("without the helper it is typed" if n == 1 else "and again", until(lambda: held()["text"] == SAID, 5), end, held())
+    check(
+        "without the helper it is typed" if n == 1 else "and again",
+        until(lambda: held()["text"] == SAID, 5),
+        end,
+        held(),
+    )
     print(f"     {took:.2f} s after the key was let go")
 asked = [s for s in portal("Seen") if s.startswith("typing")]
-check("the permission to type is remembered in the keyring", asked == ["typing, token none", "typing, token token-1"], asked)
+check(
+    "the permission to type is remembered in the keyring",
+    asked == ["typing, token none", "typing, token token-1"],
+    asked,
+)
 
 ghost.terminate()
 fields.terminate()

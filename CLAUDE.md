@@ -24,7 +24,7 @@ A test guards each of these. If you change one, change its test on purpose and s
 | `blood/` | Ghost |
 | `blood/apps/linux/gnome-helper/` | the helper inside GNOME Shell. The one thing in JavaScript, because GNOME runs nothing else |
 | `docs/` | [numbers](docs/numbers.md) for the website, [releases](docs/releasing.md), the [guide for agents that install Ghost](docs/agent-setup.md) |
-| `site/` | the old website, not published. A new one comes |
+| `site/` | the website, one page in plain HTML: [docs/site.md](docs/site.md) |
 | `tools/`, `scripts/`, `infra/` | versions and releases |
 
 ## Before you push

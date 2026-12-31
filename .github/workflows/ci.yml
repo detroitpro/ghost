@@ -31,6 +31,8 @@ jobs:
           filters: |
             python:
               - '**/*.py'
+              - 'site/**'
+              - 'docs/**'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.python-version'

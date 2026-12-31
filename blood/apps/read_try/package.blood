@@ -1,0 +1,7 @@
+/// Reads recordings with a speech model and says how long it took.
+Package {
+    name: "read_try"
+    entry: "read_try.main"
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [Dep { name: "tinyasr", caps: [.Scheduler] }]
+}

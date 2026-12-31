@@ -1,0 +1,301 @@
+/// From what was heard to words: at every moment it weighs which piece of a word comes next, knowing the pieces
+/// before it, and follows the few best readings at once.
+///
+/// Ported from TinyASR's model.rs. Its models come in two kinds. Both listen to the last few pieces; the newer
+/// kind also remembers the whole text so far, and says how long each piece lasts.
+namespace tinyasr
+
+/// The memory of the text so far (an LSTM).
+priv struct Memory { inp: Strips, back: Strips, out: Strips, gate: f32, size: u64 }
+
+pub struct Speller {
+    priv d: u64
+    priv context: u64
+    /// One row of `d` numbers for each piece.
+    priv emb: Vec<f32>
+    /// [d][4][context], in groups of 4 channels.
+    priv conv: Vec<f32>
+    priv heard: Strips
+    priv said: Strips
+    /// Pieces this language may use, "nothing" first, and how well each one fits.
+    priv ids: Vec<u64>
+    priv next: Strips
+    priv lasts: Option<Strips>
+    priv memory: Option<Memory>
+    priv accent: Vec<f32>
+}
+
+/// What has been said in one reading.
+priv struct Said { ctx: Vec<u64>, h: Vec<f32>, c: Vec<f32>, out: Vec<f32> }
+
+/// A piece of a word and the moment (25 a second) it was heard.
+@derive(Copy, Eq, Show)
+pub struct Heard { pub id: u64, pub at: u64 }
+
+priv struct Reading { said: Said, score: f32, toks: Vec<Heard>, pending: bool }
+
+/// Most pieces in one moment, before time is made to move on.
+priv const MAX_AT_ONCE: u64 = 5
+
+pub fn Speller.load(mut t: Tzf) -> Speller fails { TzfError } {
+    let emb = t.take("decoder.embedding.weight")?
+    let conv = t.take("decoder.conv.weight")?
+    let shared = t.setting("shared", 0).to_u64()
+    let own = t.setting("lang_size", 0).to_u64()
+    let ids: Vec<u64> = []
+    for i in 0..shared + own { ids.push(i) }
+    let ow = t.take("joiner.output_linear.weight")?
+    let ob = t.take("joiner.output_linear.bias")?
+    let jd = ow.data.len() / ow.dims[0]
+    if ids.len() == 0 || ids.len() > ow.dims[0] || emb.dims.len() != 2 || conv.dims.len() != 3 {
+        fail TzfError { message: "model file: the word search has the wrong size" }
+    }
+    let memory: Option<Memory> = .None
+    if t.tensors.contains("decoder.lstm.weight_ih_l0") {
+        let b = t.take("decoder.lstm.bias_ih_l0")?.data
+        let b2 = t.take("decoder.lstm.bias_hh_l0")?.data
+        for i in 0..b.len() { b[i] = b[i] + b2[i] }
+        let size = b.len() / 4
+        let ih = t.take("decoder.lstm.weight_ih_l0")?
+        let hh = t.take("decoder.lstm.weight_hh_l0")?
+        let pr = t.take("decoder.lstm_proj.weight")?
+        memory = .Some(Memory {
+            inp: Strips.from_rows(ih.data, b, 4 * size, emb.dims[1]),
+            back: Strips.from_rows(hh.data, [], 4 * size, size),
+            out: Strips.from_rows(pr.data, [], emb.dims[1], size),
+            gate: t.take("decoder.lstm_gate_m.g")?.data[0],
+            size,
+        })
+    }
+    let lasts: Option<Strips> = .None
+    if t.tensors.contains("joiner.duration_linear.weight") { lasts = .Some(lin(mut t, "joiner.duration_linear", true)?) }
+    let accent: Vec<f32> = []
+    if t.tensors.contains("lang_dec.weight") { accent = t.take("lang_dec.weight")?.data[0..emb.dims[1]].to_vec() }
+    Speller {
+        d: emb.dims[1], context: conv.dims[2], emb: emb.data, conv: conv.data,
+        heard: lin(mut t, "joiner.encoder_proj", true)?, said: lin(mut t, "joiner.decoder_proj", true)?,
+        next: Strips.build(ids.len(), jd, ob.data[0..ids.len()], { o, i => ow.data[o * jd + i] }),
+        ids: move ids, lasts: move lasts, memory: move memory, accent: move accent,
+    }
+}
+
+/// What each piece adds to the memory by itself. The same pieces keep coming back, so it is worked out once.
+priv struct Known { parts: Map<u64, Vec<f32>> }
+
+/// Lets the readings that gained a piece take it in, all in one go: reading the weights is what costs time.
+priv fn Speller.catch_up(s: Speller, mut rs: Vec<Reading>, mut known: Known) needs { std.tasks.Tasks } {
+    let who: Vec<u64> = []
+    for k in 0..rs.len() { if rs[k].pending { who.push(k) } }
+    if who.is_empty() { return }
+    for k in who {
+        let id = if rs[k].toks.is_empty() { 0 } else { rs[k].toks[rs[k].toks.len() - 1].id }
+        rs[k].said.ctx.push(id)
+        rs[k].pending = false
+    }
+    if s.memory is .Some(m) {
+        let n = m.size
+        let before: Vec<f32> = Vec.with_capacity(who.len() * n)
+        for k in who { for v in rs[k].said.h { before.push(v) } }
+        let g = m.back.times(before, who.len(), n)
+        for q in 0..who.len() {
+            let id = rs[who[q]].said.ctx[rs[who[q]].said.ctx.len() - 1]
+            if !known.parts.contains(id) { known.parts.insert(id, m.inp.times(s.emb[id * s.d..(id + 1) * s.d], 1, s.d)) }
+            if known.parts.get_view(id) is .Some(part) { for i in 0..4 * n { g[q * 4 * n + i] = g[q * 4 * n + i] + part[i] } }
+            let r = q * 4 * n
+            sigmoid_all(mut g[r..r + 2 * n])
+            tanh_all(mut g[r + 2 * n..r + 3 * n])
+            sigmoid_all(mut g[r + 3 * n..r + 4 * n])
+            let c: Vec<f32> = Vec.with_capacity(n)
+            for i in 0..n { c.push(g[r + n + i] * rs[who[q]].said.c[i] + g[r + i] * g[r + 2 * n + i]) }
+            let h = c.clone()
+            tanh_all(mut h.view_of_mut())
+            for i in 0..n { h[i] = h[i] * g[r + 3 * n + i] }
+            rs[who[q]].said.c = c
+            rs[who[q]].said.h = h
+        }
+    }
+    s.settle(mut rs, who)
+}
+
+/// Works out what each text so far leads us to expect.
+priv fn Speller.settle(s: Speller, mut rs: Vec<Reading>, who: [u64]) needs { std.tasks.Tasks } {
+    let c = s.context
+    let v: Vec<f32> = Vec.with_capacity(who.len() * s.d)
+    let h: Vec<f32> = []
+    for k in who {
+        let ctx = rs[k].said.ctx.view_of()
+        let first = ctx.len() - c
+        for o in 0..s.d {
+            let g = o / 4 * 4
+            let a: f32 = 0.0
+            for i in 0..4u64 { for u in 0..c { a += s.conv[(o * 4 + i) * c + u] * s.emb[ctx[first + u] * s.d + g + i] } }
+            v.push(std.f32.max(a, 0.0))
+        }
+        for x in rs[k].said.h { h.push(x) }
+    }
+    if s.memory is .Some(m) {
+        let p = m.out.times(h, who.len(), m.size)
+        for i in 0..v.len() { v[i] = v[i] + m.gate * p[i] }
+    }
+    if s.accent.len() > 0 { for i in 0..v.len() { v[i] = v[i] + s.accent[i % s.d] } }
+    let out = s.said.times(v, who.len(), s.d)
+    let jd = s.said.n_out
+    for q in 0..who.len() { rs[who[q]].said.out = out[q * jd..(q + 1) * jd].to_vec() }
+}
+
+priv fn Speller.start(s: Speller, mut known: Known) -> Vec<Reading> needs { std.tasks.Tasks } {
+    let n: u64 = if s.memory is .Some(m) { m.size } else { 0 }
+    let said = Said { ctx: Vec.filled(s.context, 0), h: Vec.filled(n, 0.0f32), c: Vec.filled(n, 0.0f32), out: [] }
+    // It has always heard "nothing" first, which is piece 0.
+    let rs: Vec<Reading> = [Reading { said: move said, score: 0.0, toks: [], pending: true }]
+    s.catch_up(mut rs, mut known)
+    rs
+}
+
+/// Turns scores into the logarithm of their shares.
+priv fn log_shares(mut x: [f32]) {
+    let m: f32 = std.f32.NEG_INFINITY
+    for v in x { if v > m { m = v } }
+    let sum: f32 = 0.0
+    let i: u64 = 0
+    let top = std.simd.f32x8.splat(m)
+    let acc = std.simd.f32x8.splat(0.0)
+    while i + 8 <= x.len() {
+        acc = std.simd.f32x8.add(acc, exp8(std.simd.f32x8.sub(std.simd.f32x8.load_slice(x, i), top)))
+        i += 8
+    }
+    for j in i..x.len() { sum += std.f32.exp(x[j] - m) }
+    let all = m + std.f32.ln(sum + std.simd.f32x8.reduce_add(acc))
+    for j in 0..x.len() { x[j] = x[j] - all }
+}
+
+/// Adds a reading to a list. Two readings with the same text become one, with their chances added.
+priv fn add_reading(mut list: Vec<Reading>, move r: Reading) {
+    for k in 0..list.len() {
+        if !same_text(list[k].toks, r.toks) { continue }
+        let a = std.f32.max(list[k].score, r.score)
+        let b = std.f32.min(list[k].score, r.score)
+        list[k].score = a + std.f32.ln(1.0 + std.f32.exp(b - a))
+        return
+    }
+    list.push(move r)
+}
+
+priv fn same_text(a: [Heard], b: [Heard]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i].id != b[i].id { return false } }
+    true
+}
+
+@derive(Copy)
+priv struct Pick { score: f32, from: u64, k: u64, d: u64 }
+
+/// Keeps the best `n`, best first.
+priv fn keep_best(mut best: Vec<Pick>, p: Pick, n: u64) { best.insert_top_k(p, n, { a, b => a.score > b.score }) }
+
+/// What each reading and the sound at moment `i` point to, row by row.
+priv fn joined(ep: [f32], i: u64, rs: [Reading]) -> Vec<f32> {
+    let jd = rs[0].said.out.len()
+    let h: Vec<f32> = Vec.with_capacity(rs.len() * jd)
+    for r in rs { for j in 0..jd { h.push(ep[i * jd + j] + r.said.out[j]) } }
+    tanh_all(mut h.view_of_mut())
+    h
+}
+
+/// The best reading of `t` moments of `enc`, following `beam` readings at once.
+pub fn Speller.search(s: Speller, enc: [f32], t: u64, beam: u64) -> Vec<Heard> needs { std.tasks.Tasks } {
+    if t == 0 { return [] }
+    let ep = s.heard.times(enc, t, s.heard.n_in)
+    match s.lasts {
+        .Some(l) => s.by_length(l, ep, t, beam),
+        .None => s.by_moment(ep, t, beam),
+    }
+}
+
+priv fn best_of(rs: [Reading]) -> Vec<Heard> {
+    let b: u64 = 0
+    for k in 1..rs.len() { if rs[k].score > rs[b].score { b = k } }
+    if rs.len() == 0 { [] } else { rs[b].toks.clone() }
+}
+
+/// For models without lengths: one piece at most at each moment.
+priv fn Speller.by_moment(s: Speller, ep: [f32], t: u64, beam: u64) -> Vec<Heard> needs { std.tasks.Tasks } {
+    let known = Known { parts: Map.new() }
+    let rs = s.start(mut known)
+    let vn = s.ids.len()
+    for i in 0..t {
+        let lg = s.next.times(joined(ep, i, rs), rs.len(), s.next.n_in)
+        let best: Vec<Pick> = []
+        for r in 0..rs.len() {
+            log_shares(mut lg[r * vn..(r + 1) * vn])
+            for k in 0..vn { keep_best(mut best, Pick { score: rs[r].score + lg[r * vn + k], from: r, k, d: 0 }, beam) }
+        }
+        let after: Vec<Reading> = []
+        for p in best {
+            let n = rs[p.from].clone()
+            n.score = p.score
+            if p.k != 0 {
+                n.toks.push(Heard { id: s.ids[p.k], at: i })
+                n.pending = true
+            }
+            add_reading(mut after, move n)
+        }
+        s.catch_up(mut after, mut known)
+        rs = after
+    }
+    best_of(rs)
+}
+
+/// For models with lengths: each piece says how many moments to move on.
+priv fn Speller.by_length(s: Speller, lasts: Strips, ep: [f32], t: u64, beam: u64) -> Vec<Heard> needs { std.tasks.Tasks } {
+    let at: Vec<Vec<Reading>> = []
+    for _ in 0..t { at.push([]) }
+    let known = Known { parts: Map.new() }
+    at[0] = s.start(mut known)
+    let done: Vec<Reading> = []
+    let vn = s.ids.len()
+    let dn = lasts.n_out
+    for i in 0..t {
+        let cur = std.mem.take(mut at[i])
+        for _ in 0..MAX_AT_ONCE + 1 {
+            if cur.is_empty() { break }
+            cur.sort_by { a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { .Equal } }
+            cur.truncate(beam)
+            s.catch_up(mut cur, mut known)
+            let h = joined(ep, i, cur)
+            let lg = s.next.times(h, cur.len(), s.next.n_in)
+            let ld = lasts.times(h, cur.len(), lasts.n_in)
+            let stay: Vec<Reading> = []
+            for r in 0..cur.len() {
+                log_shares(mut lg[r * vn..(r + 1) * vn])
+                log_shares(mut ld[r * dn..(r + 1) * dn])
+                let top: Vec<Pick> = []
+                for k in 0..vn { keep_best(mut top, Pick { score: lg[r * vn + k], from: r, k, d: 0 }, beam) }
+                let best: Vec<Pick> = []
+                for p in top {
+                    for d in 0..dn {
+                        // "Nothing" always moves on.
+                        if p.k == 0 && d == 0 { continue }
+                        keep_best(mut best, Pick { score: cur[r].score + p.score + ld[r * dn + d], from: r, k: p.k, d }, beam)
+                    }
+                }
+                for p in best {
+                    let n = cur[r].clone()
+                    n.score = p.score
+                    if p.k != 0 {
+                        n.toks.push(Heard { id: s.ids[p.k], at: i })
+                        n.pending = true
+                    }
+                    if p.d == 0 { add_reading(mut stay, move n) }
+                    else if i + p.d >= t { add_reading(mut done, move n) }
+                    else { add_reading(mut at[i + p.d], move n) }
+                }
+            }
+            cur = stay
+        }
+        // Still here after that many pieces: move on by one.
+        s.catch_up(mut cur, mut known)
+        for r in move cur { if i + 1 >= t { add_reading(mut done, move r) } else { add_reading(mut at[i + 1], move r) } }
+    }
+    best_of(done)
+}

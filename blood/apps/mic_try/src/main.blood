@@ -1,0 +1,97 @@
+/// `mic_try list`                             the microphones
+/// `mic_try listen SECONDS [NAME [CHANNEL]]`  how fast it starts, how loud it is and how high
+/// `mic_try mute on|off [SPEAKER]`            mutes a speaker
+/// `mic_try tone SECONDS`                     sound for tests: 440 Hz left and 1000 Hz right, 48 kHz, on stdout
+namespace mic_try
+
+priv const MS: u64 = 1_000_000
+
+priv fn arg(i: u64) -> str needs { std.sys.Env } { std.os.args().get_cloned(i) ?? "" }
+
+priv fn number(s: str, fallback: u64) -> u64 { std.num.parse_u64(s) catch { std.Malformed { .. } | std.Overflow { .. } => fallback } }
+
+priv fn list() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { pulse.Error, std.sys.IoError } {
+    let s = pulse.Sound.open("Ghost")?
+    defer pulse.Sound.close(move s)
+    let chosen = s.defaults()?.microphone
+    for d in s.microphones(false)? {
+        let mark = if d.name == chosen { "* " } else { "  " }
+        std.sys.Stdio.write_out("$mark${d.title}: ${d.channels} channels, ${d.rate} Hz\n    ${d.name}\n")?
+    }
+}
+
+priv fn listen() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { pulse.Error, std.sys.IoError } {
+    let begin = std.sys.Clock.now()
+    let s = pulse.Sound.open("Ghost")?
+    defer pulse.Sound.close(move s)
+    let connected = std.sys.Clock.now()
+    let channel: Option<u8> = if arg(3).is_empty() { .None } else { .Some(number(arg(3), 0).to_u8()) }
+    s.listen(pulse.Listen { from: arg(2), channel })?
+    let frame: Vec<i16> = []
+    let frames: u64 = 0
+    let first: u64 = 0
+    let gap: u64 = 0
+    let last = std.sys.Clock.now()
+    let turns: u64 = 0
+    let peak: i64 = 0
+    let before: i16 = 0
+    let total = number(arg(1), 2) * 50
+    while frames < total && s.hear(mut frame, 3000 * MS)? {
+        let now = std.sys.Clock.now()
+        if frames == 0 { first = now } else { gap = std.num.max(gap, now - last) }
+        last = now
+        frames += 1
+        for x in frame {
+            if (x >= 0) != (before >= 0) { turns += 1 }
+            peak = std.num.max(peak, std.num.max(x.to_i64(), -x.to_i64()))
+            before = x
+        }
+    }
+    s.stop()?
+    let hz = if frames == 0 { 0 } else { turns * 25 / frames }
+    std.sys.Stdio.write_out("connected ${(connected - begin) / MS} ms, first sound ${(first - connected) / MS} ms after asking\n")?
+    std.sys.Stdio.write_out("frames $frames longest wait ${gap / MS} ms peak $peak hertz $hz\n")?
+}
+
+priv fn mute() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { pulse.Error, std.sys.IoError } {
+    let s = pulse.Sound.open("Ghost")?
+    defer pulse.Sound.close(move s)
+    s.mute(arg(2), arg(1) == "on")?
+    std.sys.Stdio.write_out("muted ${s.speaker(arg(2))?.muted}\n")?
+}
+
+priv fn tone() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    for i in 0..number(arg(1), 1) * 48000 {
+        let t = (i % 48000).to_f64() / 48000.0
+        for hz in [440.0f64, 1000.0] { out.push_u16_le((std.f64.sin(t * hz * 6.283185307179586) * 12000.0).to_i16().to_u16()) }
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            match arg(0) {
+                "list" => list()?,
+                "listen" => listen()?,
+                "mute" => mute()?,
+                "tone" => tone()?,
+                _ => {
+                    std.sys.Stdio.eprintln("mic_try: list, listen SECONDS [NAME [CHANNEL]], mute on|off [SPEAKER] or tone SECONDS")
+                    return 2
+                },
+            }
+            0
+        } catch {
+            pulse.Error.Refused { code } => { std.sys.Stdio.eprintln("mic_try: the sound server said no, code $code")
+                1 },
+            pulse.Error.Broken { what } => { std.sys.Stdio.eprintln("mic_try: $what")
+                1 },
+            pulse.Error.NoServer | pulse.Error.Gone | pulse.Error.TimedOut => { std.sys.Stdio.eprintln("mic_try: no sound server, or no sound")
+                1 },
+            std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("mic_try: $kind")
+                1 },
+        }
+    }
+}

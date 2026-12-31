@@ -1,0 +1,240 @@
+/// The sound server's messages as bytes: values that each start with a letter saying what they are. Pure.
+namespace pulse.wire
+
+@derive(Eq, Show)
+pub struct Bad { pub what: str }
+
+/// "No number", where a name is given instead.
+pub const NONE: u32 = 0xffffffff
+/// Packets on this channel are messages. Packets on any other are sound.
+pub const CONTROL: u32 = 0xffffffff
+/// The protocol version we speak: the newest without lists of formats, which Ghost has no use for.
+pub const VERSION: u32 = 15
+pub const HEAD: u64 = 20
+/// The largest packet taken in. Lists of devices are the longest, and stay far below this.
+pub const MAX_PACKET: u64 = 4_194_304
+pub const COOKIE: u64 = 256
+
+pub const ERROR: u32 = 0
+pub const REPLY: u32 = 2
+pub const CREATE_RECORD_STREAM: u32 = 5
+pub const DELETE_RECORD_STREAM: u32 = 6
+pub const AUTH: u32 = 8
+pub const SET_CLIENT_NAME: u32 = 9
+pub const GET_SERVER_INFO: u32 = 20
+pub const GET_SINK_INFO: u32 = 21
+pub const GET_SINK_INFO_LIST: u32 = 22
+pub const GET_SOURCE_INFO: u32 = 23
+pub const GET_SOURCE_INFO_LIST: u32 = 24
+pub const SET_SINK_MUTE: u32 = 39
+pub const RECORD_STREAM_KILLED: u32 = 65
+
+/// 16-bit whole numbers, little-endian.
+pub const S16: u8 = 3
+
+pub fn put_u32(mut out: std.bytes.Bytes, v: u32) {
+    out.push_byte('L')
+    out.push_u32_be(v)
+}
+
+pub fn put_text(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte('t')
+    out.push_str(s)
+    out.push_byte(0)
+}
+
+/// A name, or none when it is empty.
+pub fn put_name(mut out: std.bytes.Bytes, s: str) {
+    if s.is_empty() { out.push_byte('N') } else { put_text(mut out, s) }
+}
+
+pub fn put_bool(mut out: std.bytes.Bytes, v: bool) { out.push_byte(if v { '1' } else { '0' }) }
+
+pub fn put_blob(mut out: std.bytes.Bytes, b: [u8]) {
+    out.push_byte('x')
+    out.push_u32_be(b.len().to_u32())
+    out.push_bytes(b)
+}
+
+pub fn put_spec(mut out: std.bytes.Bytes, channels: u8, rate: u32) {
+    out.push_byte('a')
+    out.push_byte(S16)
+    out.push_byte(channels)
+    out.push_u32_be(rate)
+}
+
+pub fn put_map(mut out: std.bytes.Bytes, map: [u8]) {
+    out.push_byte('m')
+    out.push_byte(map.len().to_u8())
+    out.push_bytes(map)
+}
+
+/// Facts about us, such as our name. Text values end with a zero that counts as part of them.
+pub fn put_facts(mut out: std.bytes.Bytes, facts: [(str, str)]) {
+    out.push_byte('P')
+    for (key, value) in facts {
+        put_text(mut out, key)
+        put_u32(mut out, (value.len() + 1).to_u32())
+        let v = std.bytes.of_str(value)
+        v.push(0)
+        put_blob(mut out, v)
+    }
+    out.push_byte('N')
+}
+
+/// Puts the packet's own head before `body`.
+pub fn packet(body: std.bytes.Bytes) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(HEAD + body.len())
+    out.push_u32_be(body.len().to_u32())
+    out.push_u32_be(CONTROL)
+    for _ in 0..3 { out.push_u32_be(0) }
+    out.push_bytes(body.view_of())
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub struct Head { pub length: u64, pub channel: u32 }
+
+pub fn head(p: [u8]) -> Head fails { Bad } {
+    if p.len() < HEAD { fail Bad { what: "a short packet" } }
+    let length = std.bytes.load_u32_be(p, 0).to_u64()
+    if length > MAX_PACKET { fail Bad { what: "a packet that is too large" } }
+    Head { length, channel: std.bytes.load_u32_be(p, 4) }
+}
+
+/// A place in a message being read.
+@derive(Copy)
+pub struct Reader { pub at: u64 = 0 }
+
+priv fn Reader.take(mut r: Reader, data: [u8], n: u64) -> u64 fails { Bad } {
+    if n > data.len() - r.at { fail Bad { what: "a message that stops early" } }
+    let start = r.at
+    r.at += n
+    start
+}
+
+priv fn Reader.expect(mut r: Reader, data: [u8], tag: u8) fails { Bad } {
+    if data[r.take(data, 1)?] != tag { fail Bad { what: "a value of another type" } }
+}
+
+pub fn Reader.u32(mut r: Reader, data: [u8]) -> u32 fails { Bad } {
+    r.expect(data, 'L')?
+    std.bytes.load_u32_be(data, r.take(data, 4)?)
+}
+
+/// 8 bytes under any of the tags for long numbers and times.
+pub fn Reader.long(mut r: Reader, data: [u8]) -> u64 fails { Bad } {
+    let tag = data[r.take(data, 1)?]
+    if tag != 'U' && tag != 'R' && tag != 'r' { fail Bad { what: "a value of another type" } }
+    std.bytes.load_u64_be(data, r.take(data, 8)?)
+}
+
+pub fn Reader.bool(mut r: Reader, data: [u8]) -> bool fails { Bad } {
+    match data[r.take(data, 1)?] {
+        '1' => true,
+        '0' => false,
+        _ => fail Bad { what: "a value of another type" },
+    }
+}
+
+/// Text, empty when there is none.
+pub fn Reader.text(mut r: Reader, data: [u8]) -> str fails { Bad } {
+    let tag = data[r.take(data, 1)?]
+    if tag == 'N' { return "" }
+    if tag != 't' { fail Bad { what: "a value of another type" } }
+    let end = std.bytes.find_byte(data, r.at, data.len(), 0)
+    if end >= data.len() { fail Bad { what: "text without an end" } }
+    let start = r.at
+    r.at = end + 1
+    std.bytes.to_str(data[start..end]) catch { std.Malformed { .. } => fail Bad { what: "text that is not UTF-8" } }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Spec { pub format: u8, pub channels: u8, pub rate: u32 }
+
+pub fn Reader.spec(mut r: Reader, data: [u8]) -> Spec fails { Bad } {
+    r.expect(data, 'a')?
+    let p = r.take(data, 6)?
+    Spec { format: data[p], channels: data[p + 1], rate: std.bytes.load_u32_be(data, p + 2) }
+}
+
+pub fn Reader.map(mut r: Reader, data: [u8]) -> Vec<u8> fails { Bad } {
+    r.expect(data, 'm')?
+    let n = data[r.take(data, 1)?].to_u64()
+    let p = r.take(data, n)?
+    data[p..p + n].to_vec()
+}
+
+priv fn Reader.volumes(mut r: Reader, data: [u8]) fails { Bad } {
+    r.expect(data, 'v')?
+    let n = data[r.take(data, 1)?].to_u64()
+    let _ = r.take(data, n * 4)?
+}
+
+priv fn wanted(keys: [str], key: str) -> bool {
+    for k in keys { if k == key { return true } }
+    false
+}
+
+/// Reads past facts, keeping the ones named in `keys`.
+priv fn Reader.facts(mut r: Reader, data: [u8], keys: [str]) -> Map<str, str> fails { Bad } {
+    r.expect(data, 'P')?
+    let out: Map<str, str> = Map.new()
+    loop {
+        if r.at < data.len() && data[r.at] == 'N' {
+            r.at += 1
+            return out
+        }
+        let key = r.text(data)?
+        let n = r.u32(data)?.to_u64()
+        r.expect(data, 'x')?
+        let m = r.take(data, 4)?
+        if std.bytes.load_u32_be(data, m).to_u64() != n { fail Bad { what: "a fact with two lengths" } }
+        let p = r.take(data, n)?
+        if n > 0 && wanted(keys, key) {
+            let end = if data[p + n - 1] == 0 { p + n - 1 } else { p + n }
+            // One odd fact is no reason to lose the whole list of devices.
+            if (try std.bytes.to_str(data[p..end])) is .Ok(value) { out.insert(key, value) }
+        }
+    }
+}
+
+/// A microphone, a speaker, or the sound going to a speaker.
+@derive(Eq, Show)
+pub struct Device {
+    pub name: str
+    /// The name for people.
+    pub title: str
+    pub channels: u8
+    pub rate: u32
+    pub map: Vec<u8>
+    pub muted: bool
+    /// Not a microphone, but what a speaker plays.
+    pub monitor: bool = false
+    /// `headset`, `webcam`, `microphone` and so on, when the system knows.
+    pub form: str = ""
+}
+
+/// One entry of a list of sources or sinks. Both have the same shape.
+pub fn Reader.device(mut r: Reader, data: [u8]) -> Device fails { Bad } {
+    let _ = r.u32(data)?
+    let name = r.text(data)?
+    let title = r.text(data)?
+    let spec = r.spec(data)?
+    let map = r.map(data)?
+    let _ = r.u32(data)?
+    r.volumes(data)?
+    let muted = r.bool(data)?
+    let _ = r.u32(data)?
+    let _ = r.text(data)?
+    let _ = r.long(data)?
+    let _ = r.text(data)?
+    let _ = r.u32(data)?
+    let facts = r.facts(data, ["device.class", "device.form_factor"])?
+    let _ = r.long(data)?
+    r.expect(data, 'V')?
+    let _ = r.take(data, 4)?
+    for _ in 0..3 { let _ = r.u32(data)? }
+    Device { name: move name, title: move title, channels: spec.channels, rate: spec.rate, map: move map, muted,
+        monitor: facts.lookup("device.class") == .Some("monitor"), form: facts.lookup("device.form_factor") ?? "" }
+}

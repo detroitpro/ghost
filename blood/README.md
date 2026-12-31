@@ -4,15 +4,21 @@ Ghost is being rewritten in [Blood](https://github.com/anomalyco/blood), here. T
 `crates/` and `apps/` is the one people use until this one does everything it does, at least as well.
 New features wait until then.
 
+At the end no Rust, TypeScript or CSS is left: the window is made with Blood's own UI framework. Blood is new,
+so parts are missing. We build them, as packages anyone can use. The one exception is the GNOME helper: GNOME
+Shell runs only JavaScript.
+
 ## What is here
 
 | Folder | What it is |
 |---|---|
 | `packages/overlay` | A see-through window that floats above the others and lets clicks through. For any program |
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
+| `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
 | `apps/bubble` | A first try of Ghost's floating bubble on top of `overlay` |
 | `apps/desk` | Says what this desktop offers Ghost: shortcut, typing, pictures, tray and so on |
 | `apps/dbus_try` | Tries `dbus` against GLib |
+| `apps/mic_try` | Listens to a microphone and says what it hears in numbers. Tries `pulse` on a made-up sound card |
 
 ## Work on it
 
@@ -26,15 +32,17 @@ blood run bubble.main -- 300 300 5      # shows the bubble at 300, 300 for 5 sec
 apps/bubble/gnome/test.sh               # tries it in a GNOME session nobody sees
 blood run desk.main                     # what this desktop offers
 apps/dbus_try/test.sh                   # tries `dbus` against GLib, on a bus of its own
+blood run mic_try.main -- listen 2      # how fast the microphone starts, and how loud it is
+apps/mic_try/test.sh                    # tries `pulse` on a sound server of its own
 ```
 
-CI runs the first line and the D-Bus test. The GNOME test needs GNOME Shell, so run it yourself after changing
+CI runs the first line, the D-Bus test and the sound test. The GNOME test needs GNOME Shell, so run it yourself after changing
 `overlay`.
 
 ## Rules
 
 - **Each package lists what it may touch** (`caps` in `package.blood`). Only the packages for Tidy and for
-  downloading models will get to the internet. `overlay` and `dbus` have network access because a socket
+  downloading models will get to the internet. `overlay`, `dbus` and `pulse` have network access because a socket
   on this computer counts as one.
 - **What Ghost does better than others stays, and gets a test:** text goes straight to the cursor, the
   shortcut comes from the desktop, password fields are refused, sound is never written to disk.

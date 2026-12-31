@@ -44,13 +44,15 @@ apps/dbus_try/test.sh                   # tries `dbus` against GLib, on a bus of
 blood run mic_try.main -- listen 2      # how fast the microphone starts, and how loud it is
 apps/mic_try/test.sh                    # tries `pulse` on a sound server of its own
 apps/linux/test.sh                      # a whole dictation, with a stand-in for the desktop
+apps/linux/try.sh                       # Ghost in Blood on your own desktop, with F8, next to an installed Ghost
 apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
+apps/linux/gnome/test.sh real           # the same with GNOME's own portal, and clicks through its questions
 apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time
 m=~/.cache/ghost/blood; blood run --release hear.main -- $m/en-ru-uk.tzf $m/silero_vad.onnx 10    # say something
 ```
 
-CI runs all of it except the two GNOME tests. They need GNOME Shell, so run them yourself: the bubble's after changing
-`overlay`, the one of `linux` after changing `ghost`, `desktop` or `linux`.
+CI runs all of it except the three GNOME tests. They need GNOME Shell, so run them yourself: the bubble's after changing
+`overlay`, the two of `linux` after changing `ghost`, `desktop` or `linux`.
 
 ## Rules
 

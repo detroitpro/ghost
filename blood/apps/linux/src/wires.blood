@@ -5,8 +5,8 @@ pub struct Wires {
     /// From the key: down and up.
     presses: std.sync.Channel<ghost.Press>
     finger: std.sync.Shared<std.sync.Mutex<ghost.Finger>>
-    /// To Escape: take it, give it back. And whether it was pressed.
-    wanted: std.sync.Channel<bool>
+    /// To Escape, and whether it was pressed.
+    wanted: std.sync.Channel<Wish>
     escaped: std.sync.Shared<std.sync.Atomic<bool>>
     /// To the microphone, and what it says back.
     orders: std.sync.Channel<Order>

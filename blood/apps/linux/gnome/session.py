@@ -1,26 +1,26 @@
 """Runs inside the hidden GNOME session that test.sh starts: dictates into real text fields."""
 
-import json
-import os
 import subprocess
-import sys
 import time
-from pathlib import Path
 
-from gi.repository import GdkPixbuf, Gio, GLib
-
-here = Path(__file__).parent
-work = Path(sys.argv[1])
-program = sys.argv[2:]
-bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-MUTTER = "org.gnome.Mutter.RemoteDesktop"
-SAID = "Many people don't think about them as dinosaurs because they have feathers and can fly."
-results = []
-
-
-def call(name, path, interface, method, signature=None, *values):
-    args = GLib.Variant(signature, values) if signature else None
-    return bus.call_sync(name, path, interface, method, args, None, 0, 10000, None).unpack()
+from stage import (
+    PLAY,
+    SAID,
+    call,
+    check,
+    done,
+    ended,
+    focus,
+    green_near,
+    held,
+    helper,
+    paste,
+    said,
+    start,
+    tell_fields,
+    texts,
+    until,
+)
 
 
 def portal(method, *args):
@@ -28,73 +28,8 @@ def portal(method, *args):
     return call(*where, method, *args)[0]
 
 
-def helper(method):
-    return json.loads(
-        call("dev.heka.Ghost.Desktop", "/dev/heka/Ghost/Desktop", "dev.heka.Ghost.Desktop", method)[
-            0
-        ]
-    )
-
-
-def until(what, seconds=10.0):
-    end = time.monotonic() + seconds
-    while not what():
-        if time.monotonic() > end:
-            return False
-        time.sleep(0.05)
-    return True
-
-
-def check(what, ok, *facts):
-    print("ok  " if ok else "FAIL", what, *([] if ok else facts), flush=True)
-    results.append(ok)
-
-
 def press(name, down):
     return portal("Press", "(sb)", name, down)
-
-
-def said():
-    """The program's own words: moods and how each dictation ended."""
-    return [line.partition(".")[2] or line for line in log.read_text().splitlines()]
-
-
-def ended():
-    return said() and said()[-1].split()[0] in (
-        "Written",
-        "Copied",
-        "NothingHeard",
-        "Cancelled",
-        "Secret",
-        "Failed",
-    )
-
-
-def held():
-    return json.loads(fields_file.read_text())
-
-
-def texts():
-    return {name: text for name, text in held().items() if name != "keyboard"}
-
-
-def tell_fields(name):
-    fields.stdin.write(name + "\n")
-    fields.stdin.flush()
-
-
-def focus(name, helped=True):
-    """Empties the fields and gives `name` the keyboard. Waits until the app and GNOME both know."""
-    for _ in range(4):
-        tell_fields("clear")
-        tell_fields(name)
-        there = until(lambda: held().get("keyboard") == name and not any(texts().values()), 3)
-        if there and (not helped or until(lambda: helper("Where")["text_input"], 2)):
-            return
-        # After a quick change of windows GTK may forget to tell GNOME about the field. Click again.
-        tell_fields("password" if name == "text" else "text")
-        time.sleep(0.3)
-    check(f"the keyboard goes to {name}", False, held())
 
 
 def dictate(during=None):
@@ -108,17 +43,7 @@ def dictate(during=None):
     if not until(lambda: len(said()) > before, 5) or said()[before] != "Listening":
         press("dictate", False)
         return said()[-1], 0
-    play = subprocess.Popen(
-        [
-            "pacat",
-            "--raw",
-            "--format=s16le",
-            "--rate=16000",
-            "--channels=1",
-            "--device=made_up",
-            str(here / "../../read_try/feathers.pcm"),
-        ]
-    )
+    play = subprocess.Popen(PLAY)
     if during:
         time.sleep(1.5)
         during()
@@ -131,45 +56,6 @@ def dictate(during=None):
     return said()[-1], time.monotonic() - let_go
 
 
-keys = call(MUTTER, "/org/gnome/Mutter/RemoteDesktop", MUTTER, "CreateSession")[0]
-call(MUTTER, keys, f"{MUTTER}.Session", "Start")
-
-
-def tap(code):
-    for down in (True, False):
-        call(MUTTER, keys, f"{MUTTER}.Session", "NotifyKeyboardKeycode", "(ub)", code, down)
-
-
-def paste():
-    """Ctrl+V, for real."""
-    session = f"{MUTTER}.Session"
-    for code, down in ((29, True), (47, True), (47, False), (29, False)):
-        call(MUTTER, keys, session, "NotifyKeyboardKeycode", "(ub)", code, down)
-
-
-def green_near(x, y):
-    """Takes a picture of the desktop, and counts the pixels in Ghost's green below a point."""
-    # GNOME takes pictures only for its own programs, so take the name of one.
-    name = "org.gnome.SettingsDaemon.MediaKeys"
-    Gio.bus_own_name_on_connection(bus, name, 0, None, None)
-    file = str(work / "bubble.png")
-    shots = (
-        "org.gnome.Shell.Screenshot",
-        "/org/gnome/Shell/Screenshot",
-        "org.gnome.Shell.Screenshot",
-    )
-    call(*shots, "Screenshot", "(bbs)", False, False, file)
-    image = GdkPixbuf.Pixbuf.new_from_file(file)
-    data, line, step = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
-    count = 0
-    for row in range(y, y + 100):
-        for column in range(max(x - 60, 0), x + 140):
-            at = row * line + column * step
-            red, green, blue = data[at : at + 3]
-            count += abs(red - 77) < 12 and abs(green - 255) < 12 and abs(blue - 184) < 12
-    return count
-
-
 def muted():
     ask = ["pactl", "get-sink-mute", "speaker"]
     return "yes" in subprocess.run(ask, capture_output=True, text=True, check=True).stdout
@@ -179,23 +65,7 @@ def music():
     return [line for line in portal("Seen") if line.startswith("player")]
 
 
-tap(42)  # The session has no keyboard before its first key: Shift.
-fields_file = work / "fields.json"
-fields = subprocess.Popen(
-    [sys.executable, str(here / "fields.py"), str(fields_file)],
-    stdin=subprocess.PIPE,
-    text=True,
-    env={**os.environ, "GDK_BACKEND": "wayland"},
-)
-# The last window to open gets the keyboard.
-until(lambda: fields_file.exists() and held().get("keyboard") == "chat")
-if helper("Where")["overview"]:
-    tap(125)  # Super
-check("the overview is closed", until(lambda: not helper("Where")["overview"]))
-
-log = work / "ghost.log"
-log.touch()
-ghost = subprocess.Popen(program, stderr=log.open("w"))
+ghost = start()
 check(
     "asks for the key",
     until(lambda: "ghost-test binds dictate to F9" in portal("Seen")),
@@ -292,6 +162,4 @@ check(
     asked,
 )
 
-ghost.terminate()
-fields.terminate()
-sys.exit(0 if all(results) else 1)
+done(ghost)

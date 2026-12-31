@@ -1,0 +1,17 @@
+tinyasr for Blood
+Copyright (c) 2026 heka-vault
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This package is a port, and contains work by others:
+
+1. TinyASR, https://github.com/dkaraush/tinyasr, Apache License 2.0. The model, its file format and its way of
+   reading speech. Ported from commit c2e03f26442ab2e4b9e14c3919a85eede2f86d84.
+
+2. tinyasr.blood, https://github.com/mahimairaja/tinyasr.blood, Copyright 2026 Mahimai Raja J, Apache License 2.0.
+   fbank.blood, text.blood and tzf.blood come from it with small changes. encoder.blood follows its version step by
+   step. Taken at commit 4230242. Changed here: the arithmetic (dense.blood), the word search (search.blood) and
+   everything for Apple computers, which is left out.
+
+The models are downloaded separately. They are under the Apache License 2.0 and were trained mainly on YODAS v3 by
+ESPnet, https://huggingface.co/datasets/espnet/yodas3, CC BY 3.0.

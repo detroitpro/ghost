@@ -1,0 +1,58 @@
+namespace tinyasr.dense_tests
+
+priv fn close(a: f32, b: f32, within: f32) -> bool { std.f32.abs(a - b) <= within * std.f32.max(1.0, std.f32.abs(b)) }
+
+priv fn noise(n: u64, seed: u64) -> Vec<f32> {
+    let s = seed * 2654435761 + 1
+    let out: Vec<f32> = []
+    for _ in 0..n {
+        s = (s * 1103515245 + 12345) % 2147483648
+        out.push(s.to_f32() / 1073741824.0 - 1.0)
+    }
+    out
+}
+
+test "the fast product equals the plain one, for every awkward size" {
+    provide { std.tasks.PoolTasks } {
+        for (rows, n_in, n_out) in [(1u64, 3u64, 5u64), (4, 8, 16), (7, 19, 33), (30, 40, 48), (53, 130, 100)] {
+            let x = noise(rows * n_in, 1)
+            let w = noise(n_out * n_in, 2)
+            let b = noise(n_out, 3)
+            let y = tinyasr.Strips.from_rows(w, b, n_out, n_in).times(x, rows, n_in)
+            for r in 0..rows {
+                for o in 0..n_out {
+                    let a = b[o]
+                    for i in 0..n_in { a += w[o * n_in + i] * x[r * n_in + i] }
+                    assert close(y[r * n_out + o], a, 0.0001)
+                }
+            }
+        }
+    }
+}
+
+test "the fast curves follow the exact ones" {
+    let x: Vec<f32> = []
+    for i in 0..803u64 { x.push(i.to_f32() * 0.05 - 20.0) }
+    let s = x.clone()
+    tinyasr.sigmoid_all(mut s.view_of_mut())
+    let t = x.clone()
+    tinyasr.tanh_all(mut t.view_of_mut())
+    let w = x.clone()
+    tinyasr.swoosh(mut w.view_of_mut(), 4.0, 0.035)
+    for i in 0..x.len() {
+        let v = x[i]
+        assert close(s[i], 1.0 / (1.0 + std.f32.exp(-v)), 0.00003)
+        assert close(t[i], std.f32.tanh(v), 0.00003)
+        let u = v - 4.0
+        let exact = std.f32.max(u, 0.0) + std.f32.ln(1.0 + std.f32.exp(-std.f32.abs(u))) - 0.08 * v - 0.035
+        assert close(w[i], exact, 0.00003)
+    }
+}
+
+test "shares add up to 1" {
+    let x = noise(37, 5)
+    tinyasr.softmax(mut x.view_of_mut())
+    let sum: f32 = 0.0
+    for v in x { sum += v }
+    assert close(sum, 1.0, 0.00001)
+}

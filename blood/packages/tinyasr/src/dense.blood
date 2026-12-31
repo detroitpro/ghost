@@ -1,0 +1,215 @@
+/// The arithmetic nearly all the time goes into: multiplying matrices, and a few curves, eight numbers at a time.
+namespace tinyasr
+
+/// Columns are kept in strips of this many, so that one step works on a whole strip.
+pub const STRIP: u64 = 16
+/// Below this many multiplications, sharing the work costs more than it saves.
+priv const SHARE: u64 = 400_000
+priv const BLOCK: u64 = 24
+
+/// A matrix with `n_out` columns and `n_in` rows, stored strip by strip, and a number to add to each column.
+pub struct Strips { pub w: Vec<f32>, pub b: Vec<f32>, pub n_out: u64, pub n_in: u64 }
+
+priv fn whole(n: u64) -> u64 { (n + STRIP - 1) / STRIP * STRIP }
+
+/// `value(o, i)` is the weight from input `i` to output `o`.
+pub fn Strips.build(n_out: u64, n_in: u64, bias: [f32], value: (u64, u64) -> f32) -> Strips {
+    let w: Vec<f32> = Vec.filled(whole(n_out) * n_in, 0.0f32)
+    for o in 0..n_out {
+        let at = o / STRIP * STRIP * n_in + o % STRIP
+        for i in 0..n_in { w[at + i * STRIP] = value(o, i) }
+    }
+    let b: Vec<f32> = Vec.filled(whole(n_out), 0.0f32)
+    for o in 0..bias.len() { b[o] = bias[o] }
+    Strips { w: move w, b: move b, n_out, n_in }
+}
+
+/// From weights stored output by output.
+pub fn Strips.from_rows(w: [f32], bias: [f32], n_out: u64, n_in: u64) -> Strips {
+    Strips.build(n_out, n_in, bias, { o, i => w[o * n_in + i] })
+}
+
+/// `rows` rows of `x`, each `stride` apart, times the matrix.
+pub fn Strips.times(m: Strips, x: [f32], rows: u64, stride: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let out: Vec<f32> = Vec.filled(rows * m.n_out, 0.0f32)
+    if rows * m.n_out * m.n_in < SHARE {
+        m.block(x, 0, rows, stride, mut out.view_of_mut())
+        return out
+    }
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), BLOCK * m.n_out) { at, part =>
+        m.block(x, at * BLOCK, part.len() / m.n_out, stride, mut part)
+    }
+    out
+}
+
+/// Rows `first..first + rows` of the product, into `out`.
+pub fn Strips.block(m: Strips, x: [f32], first: u64, rows: u64, stride: u64, mut out: [f32]) {
+    let spare: Vec<f32> = Vec.filled(STRIP * 4, 0.0f32)
+    let o: u64 = 0
+    while o < m.n_out {
+        let strip = m.w.view_of()[o * m.n_in..(o + STRIP) * m.n_in]
+        let bias = m.b.view_of()[o..o + STRIP]
+        let r: u64 = 0
+        while r < rows {
+            let n = std.num.min(4, rows - r)
+            let at = (first + r) * stride
+            if n == 4 && o + STRIP <= m.n_out {
+                four(strip, bias, x, [at, at + stride, at + stride * 2, at + stride * 3], m.n_in, mut out, r * m.n_out + o, m.n_out)
+            } else {
+                // Rows that aren't there repeat the first one. Reading the weights costs more than the sums, so
+                // one pass over them for all rows is best even then.
+                let y: [u64; 4] = [at, if n > 1 { at + stride } else { at }, if n > 2 { at + stride * 2 } else { at }, at]
+                if n == 4 { y[3] = at + stride * 3 }
+                four(strip, bias, x, y, m.n_in, mut spare.view_of_mut(), 0, STRIP)
+                for k in 0..n {
+                    for c in 0..std.num.min(STRIP, m.n_out - o) { out[(r + k) * m.n_out + o + c] = spare[k * STRIP + c] }
+                }
+            }
+            r += n
+        }
+        o += STRIP
+    }
+}
+
+/// Four rows times one strip. The heart of it all.
+priv fn four(w: [f32], b: [f32], x: [f32], at: [u64; 4], n_in: u64, mut out: [f32], to: u64, step: u64) {
+    let b0 = std.simd.f32x8.load_slice(b, 0)
+    let b1 = std.simd.f32x8.load_slice(b, 8)
+    let a0 = b0
+    let a1 = b1
+    let c0 = b0
+    let c1 = b1
+    let d0 = b0
+    let d1 = b1
+    let e0 = b0
+    let e1 = b1
+    let x0 = x[at[0]..at[0] + n_in]
+    let x1 = x[at[1]..at[1] + n_in]
+    let x2 = x[at[2]..at[2] + n_in]
+    let x3 = x[at[3]..at[3] + n_in]
+    for i in 0..n_in {
+        let w0 = std.simd.f32x8.load_slice(w, i * 16)
+        let w1 = std.simd.f32x8.load_slice(w, i * 16 + 8)
+        let v0 = std.simd.f32x8.splat(x0[i])
+        a0 = std.simd.f32x8.fma(v0, w0, a0)
+        a1 = std.simd.f32x8.fma(v0, w1, a1)
+        let v1 = std.simd.f32x8.splat(x1[i])
+        c0 = std.simd.f32x8.fma(v1, w0, c0)
+        c1 = std.simd.f32x8.fma(v1, w1, c1)
+        let v2 = std.simd.f32x8.splat(x2[i])
+        d0 = std.simd.f32x8.fma(v2, w0, d0)
+        d1 = std.simd.f32x8.fma(v2, w1, d1)
+        let v3 = std.simd.f32x8.splat(x3[i])
+        e0 = std.simd.f32x8.fma(v3, w0, e0)
+        e1 = std.simd.f32x8.fma(v3, w1, e1)
+    }
+    std.simd.f32x8.store_slice(a0, mut out, to)
+    std.simd.f32x8.store_slice(a1, mut out, to + 8)
+    std.simd.f32x8.store_slice(c0, mut out, to + step)
+    std.simd.f32x8.store_slice(c1, mut out, to + step + 8)
+    std.simd.f32x8.store_slice(d0, mut out, to + step * 2)
+    std.simd.f32x8.store_slice(d1, mut out, to + step * 2 + 8)
+    std.simd.f32x8.store_slice(e0, mut out, to + step * 3)
+    std.simd.f32x8.store_slice(e1, mut out, to + step * 3 + 8)
+}
+
+// ---------------------------------------------------------------------------------------------- curves
+
+/// e to the power of each number, to about five digits. Written as (e^(x/256))^256, which needs no bit tricks.
+@inline
+pub fn exp8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let y = std.simd.f32x8.mul(std.simd.f32x8.clamp(x, -87.0, 87.0), std.simd.f32x8.splat(0.00390625))
+    let p = std.simd.f32x8.fma(y, std.simd.f32x8.splat(0.008333333), std.simd.f32x8.splat(0.041666667))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(0.16666667))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(0.5))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(1.0))
+    p = std.simd.f32x8.fma(p, y, std.simd.f32x8.splat(1.0))
+    for _ in 0..8 { p = std.simd.f32x8.mul(p, p) }
+    p
+}
+
+/// ln(1 + e^x) for each number.
+@inline
+priv fn softplus8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let e = exp8(std.simd.f32x8.neg(std.simd.f32x8.abs(x)))
+    // ln(1 + e) for e from 0 to 1, by the series of 2 atanh(e / (2 + e)).
+    let z = std.simd.f32x8.div(e, std.simd.f32x8.add(e, std.simd.f32x8.splat(2.0)))
+    let q = std.simd.f32x8.mul(z, z)
+    let s = std.simd.f32x8.fma(q, std.simd.f32x8.splat(0.22222222), std.simd.f32x8.splat(0.2857143))
+    s = std.simd.f32x8.fma(s, q, std.simd.f32x8.splat(0.4))
+    s = std.simd.f32x8.fma(s, q, std.simd.f32x8.splat(0.6666667))
+    s = std.simd.f32x8.fma(s, q, std.simd.f32x8.splat(2.0))
+    std.simd.f32x8.fma(s, z, std.simd.f32x8.max(x, std.simd.f32x8.splat(0.0)))
+}
+
+/// Applies `f` to every number, eight at a time.
+@inline(always)
+priv fn each8(mut x: [f32], f: simd<f32, 8> -> simd<f32, 8>) {
+    let rest: Vec<f32> = Vec.filled(8, 0.0f32)
+    let i: u64 = 0
+    while i < x.len() {
+        let n = std.num.min(8, x.len() - i)
+        for k in 0..(if n < 8 { n } else { 0 }) { rest[k] = x[i + k] }
+        let v = f(if n < 8 { std.simd.f32x8.load_slice(rest, 0) } else { std.simd.f32x8.load_slice(x, i) })
+        if n == 8 { std.simd.f32x8.store_slice(v, mut x, i) } else {
+            for k in 0..n { x[i + k] = std.simd.f32x8.lane(v, k) }
+        }
+        i += 8
+    }
+}
+
+/// softplus(v - shift) - 0.08 v - c
+pub fn swoosh(mut x: [f32], shift: f32, c: f32) {
+    let s = std.simd.f32x8.splat(shift)
+    let k = std.simd.f32x8.splat(-0.08)
+    let d = std.simd.f32x8.splat(-c)
+    each8(mut x, { v => std.simd.f32x8.add(std.simd.f32x8.fma(v, k, softplus8(std.simd.f32x8.sub(v, s))), d) })
+}
+
+pub fn sigmoid_all(mut x: [f32]) {
+    let one = std.simd.f32x8.splat(1.0)
+    each8(mut x, { v => std.simd.f32x8.div(one, std.simd.f32x8.add(one, exp8(std.simd.f32x8.neg(v)))) })
+}
+
+pub fn tanh_all(mut x: [f32]) {
+    let one = std.simd.f32x8.splat(1.0)
+    let two = std.simd.f32x8.splat(2.0)
+    each8(mut x, { v => std.simd.f32x8.sub(one, std.simd.f32x8.div(two, std.simd.f32x8.add(exp8(std.simd.f32x8.mul(v, two)), one))) })
+}
+
+/// Turns numbers into shares that add up to 1.
+pub fn softmax(mut x: [f32]) {
+    let m: f32 = std.f32.NEG_INFINITY
+    for v in x { if v > m { m = v } }
+    let top = std.simd.f32x8.splat(m)
+    each8(mut x, { v => exp8(std.simd.f32x8.sub(v, top)) })
+    let sum: f32 = 0.0
+    for v in x { sum += v }
+    let k = std.simd.f32x8.splat(1.0 / sum)
+    each8(mut x, { v => std.simd.f32x8.mul(v, k) })
+}
+
+/// `x += y * k`, number by number.
+pub fn add_scaled(mut x: [f32], y: [f32], k: [f32]) {
+    let n = x.len() / 8 * 8
+    let i: u64 = 0
+    while i < n {
+        let v = std.simd.f32x8.fma(std.simd.f32x8.load_slice(y, i), std.simd.f32x8.load_slice(k, i), std.simd.f32x8.load_slice(x, i))
+        std.simd.f32x8.store_slice(v, mut x, i)
+        i += 8
+    }
+    for j in n..x.len() { x[j] = x[j] + y[j] * k[j] }
+}
+
+/// `x += y * k` with one `k` for all.
+pub fn add_times(mut x: [f32], y: [f32], k: f32) {
+    let kk = std.simd.f32x8.splat(k)
+    let n = x.len() / 8 * 8
+    let i: u64 = 0
+    while i < n {
+        let v = std.simd.f32x8.fma(std.simd.f32x8.load_slice(y, i), kk, std.simd.f32x8.load_slice(x, i))
+        std.simd.f32x8.store_slice(v, mut x, i)
+        i += 8
+    }
+    for j in n..x.len() { x[j] = x[j] + y[j] * k }
+}

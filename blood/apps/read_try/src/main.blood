@@ -1,0 +1,42 @@
+/// `read_try MODEL.tzf FILE...`: each file holds 16 kHz sound, one channel, as 16-bit numbers (`.pcm`) or 32-bit
+/// floats (`.f32`). One line for each: name, seconds, milliseconds, text.
+namespace read_try
+
+priv fn floats(b: [u8], short: bool) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(b.len() / 2)
+    if short {
+        for i in 0..b.len() / 2 { out.push(std.bytes.load_u16_le(b, i * 2).to_i16().to_f32() / 32768.0) }
+        return out
+    }
+    for i in 0..b.len() / 4 { out.push(std.f32.from_bits(std.bytes.load_u32_le(b, i * 4))) }
+    out
+}
+
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError, tinyasr.TzfError } {
+    let args = std.os.args()
+    let begin = std.sys.Clock.now()
+    let m = tinyasr.Model.load(std.sys.Fs.read(args[0])?)?
+    std.sys.Stdio.eprintln("loaded in ${(std.sys.Clock.now() - begin) / 1_000_000} ms")
+    for i in 1..args.len() {
+        let x = floats(std.sys.Fs.read(args[i])?, args[i].ends_with(".pcm"))
+        let t = std.sys.Clock.now()
+        let spent = tinyasr.Spent {}
+        let text = m.read(x, mut spent)
+        let ms = (std.sys.Clock.now() - t) / 1_000_000
+        std.sys.Stdio.write_out("${args[i]}\t${x.len() / 16000}\t$ms\t$text\n")?
+        std.sys.Stdio.eprintln("  features ${spent.features / 1_000_000}, encoder ${spent.encoder / 1_000_000}, words ${spent.words / 1_000_000} ms")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        run() catch {
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("read_try: $kind $path")
+                return 1 },
+            tinyasr.TzfError { message } => { std.sys.Stdio.eprintln("read_try: $message")
+                return 1 },
+        }
+        0
+    }
+}

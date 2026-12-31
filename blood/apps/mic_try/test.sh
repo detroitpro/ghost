@@ -3,14 +3,21 @@
 # Needs pipewire, pipewire-pulse, wireplumber, pulseaudio-utils and dbus-run-session.
 set -euo pipefail
 # WirePlumber before 0.5 doesn't start without a message bus. Give it one that isn't the desktop's.
-[[ -n ${ON_OWN_BUS:-} ]] || ON_OWN_BUS=1 exec dbus-run-session -- "$0"
+# Its folder is ours too, or what the bus starts would reach for the desktop's. And no virtual file systems:
+# they would mount one in that folder.
+if [[ -z ${WORK:-} ]]; then
+  WORK=$(mktemp -d)
+  export WORK
+  mkdir -m 700 "$WORK/run"
+  GIO_USE_VFS=local XDG_RUNTIME_DIR="$WORK/run" exec dbus-run-session -- "$0"
+fi
 here=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d)
+work=$WORK
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
 (cd "$here/../.." && blood build --release mic_try.main -o "$work/mic_try")
-mkdir -p -m 700 "$work/run" "$work/config/wireplumber/wireplumber.conf.d" "$work/state"
-export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state"
+mkdir -p -m 700 "$work/config/wireplumber/wireplumber.conf.d" "$work/state"
+export XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state"
 unset PULSE_SERVER PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
 # Real sound cards, Bluetooth and cameras stay with the real server.
 cat >"$work/config/wireplumber/wireplumber.conf.d/none.conf" <<'CONF'

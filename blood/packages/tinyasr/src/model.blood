@@ -1,0 +1,40 @@
+/// A speech model in memory: sound in, words out.
+namespace tinyasr
+
+pub struct Model {
+    pub encoder: Encoder
+    pub speller: Speller
+    pub front: Fbank
+    pub pieces: Vec<str>
+}
+
+/// Loads a model file (`.tzf`, already unpacked).
+pub fn Model.load(file: [u8]) -> Model fails { TzfError } {
+    let t = Tzf.parse(file, { _ => true })?
+    Model { encoder: Encoder.load(mut t)?, speller: Speller.load(mut t)?, front: Fbank.new(), pieces: t.pieces.clone() }
+}
+
+/// Silence after the sound, so that the last word is finished: 0.8 s, as the original does.
+priv const TAIL: u64 = 12800
+
+/// Where the time of one reading went, in nanoseconds.
+@derive(Copy)
+pub struct Spent { pub features: u64 = 0, pub encoder: u64 = 0, pub words: u64 = 0 }
+
+/// Reads up to about 20 seconds of sound at 16 kHz, in one go.
+pub fn Model.read(m: Model, sound: [f32], mut spent: Spent) -> str needs { std.tasks.Tasks } {
+    let begin = std.perf.now_ns()
+    let x: Vec<f32> = Vec.with_capacity(sound.len() + TAIL)
+    for v in sound { x.push(v) }
+    for _ in 0..TAIL { x.push(0.0) }
+    let t = fbank_frames(x.len())
+    if t < 16 { return "" }
+    let f = m.front.all(x)
+    let ready = std.perf.now_ns()
+    let (enc, te) = m.encoder.encode(f, t)
+    let heard = std.perf.now_ns()
+    let ids: Vec<u64> = []
+    for h in m.speller.search(enc, te, 4) { ids.push(h.id) }
+    spent = Spent { features: ready - begin, encoder: heard - ready, words: std.perf.now_ns() - heard }
+    std.text.join(words_of(m.pieces, ids), " ")
+}

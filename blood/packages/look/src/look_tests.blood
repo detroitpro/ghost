@@ -20,13 +20,13 @@ priv fn solid(on: look.Canvas) -> (u64, u64) {
 test "a pill without words, a card with them, always at its side" {
     let on = look.Canvas.new()
     let l = look.Letters.new()?
-    on.draw(mut l, look.Card { shape: .Voice(1.0), colour: look.GREEN }, 0.0, 1.0)
+    on.draw(mut l, look.Card { shape: .Voice(1.0), colour: look.LISTENING }, 0.0, 1.0)
     assert alpha(on, 0, 0) == 0 && alpha(on, 66, 28) > 230
     assert solid(on) == (12, 119)
-    on.draw(mut l, look.Card { shape: .Busy, colour: look.VIOLET, words: "Hello there", across: .End }, 0.0, 1.0)
+    on.draw(mut l, look.Card { shape: .Busy, colour: look.WORKING, words: "Hello there", across: .End }, 0.0, 1.0)
     let (first, last) = solid(on)
     assert last == 427 && first > 200 && first < 319
-    on.draw(mut l, look.Card { shape: .Busy, colour: look.VIOLET }, 0.0, 0.0)
+    on.draw(mut l, look.Card { shape: .Busy, colour: look.WORKING }, 0.0, 0.0)
     for p in on.pixels { assert p == 0 }
 }
 
@@ -36,7 +36,7 @@ test "no colour is stronger than its alpha, whatever is said" (seed: u64, mut t:
     let words = ""
     for _ in 0..t.pick(60) { words.push("${["Привет", "naïve", "“so”", "W", "extraordinarilylongword", "€5"][t.pick(6)]} ") }
     let side = [look.Side.Start, look.Side.Middle, look.Side.End][t.pick(3)]
-    on.draw(mut l, look.Card { shape: .Still, colour: look.CYAN, words, across: side, down: side }, 1.3, 0.7)
+    on.draw(mut l, look.Card { shape: .Still, colour: look.MESSAGE, words, across: side, down: side }, 1.3, 0.7)
     for i in 0..on.pixels.len() / 4 { for c in 0..3u64 { assert on.pixels[i * 4 + c] <= on.pixels[i * 4 + 3] + 1 } }
 }
 
@@ -58,7 +58,7 @@ test "letters are filled, not leaking" {
     let l = look.Letters.new()?
     for sign in ["o", "B", "8", "ж", "@"] {
         let on = look.Canvas.new()
-        l.draw(mut on, sign, 100.3, 60, 40.0, look.GREEN, 1.0)
+        l.draw(mut on, sign, 100.3, 60, 40.0, look.LISTENING, 1.0)
         let full: u64 = 0
         for y in 0..look.HEIGHT.to_u64() { for x in 0..look.WIDTH.to_u64() { full += alpha(on, x, y).to_u64() } }
         let area = full / 255

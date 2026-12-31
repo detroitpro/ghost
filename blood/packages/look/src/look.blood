@@ -15,12 +15,13 @@ priv const BARS: [f32; 5] = [0.55, 0.85, 1.0, 0.78, 0.5]
 @derive(Copy)
 pub struct Light { pub r: f32, pub g: f32, pub b: f32 }
 
-/// Ghost's colours: listening is #4dffb8, writing #a98bff, done #5fe3ff. Words are #e8edf5 on night, #05060a.
-pub const GREEN: Light = Light { r: 0.302, g: 1.0, b: 0.722 }
-pub const VIOLET: Light = Light { r: 0.663, g: 0.545, b: 1.0 }
-pub const CYAN: Light = Light { r: 0.373, g: 0.89, b: 1.0 }
-priv const INK: Light = Light { r: 0.91, g: 0.929, b: 0.961 }
-priv const NIGHT: Light = Light { r: 0.02, g: 0.024, b: 0.039 }
+/// Ghost is blood red. Bars, dots and one dot tell apart what it does, so nobody has to tell one red from another.
+/// Listening is #ff2a22, at work #c9141a, a message #ffb3a6. Words are #fff3ec on night, #0a0304.
+pub const LISTENING: Light = Light { r: 1.0, g: 0.165, b: 0.133 }
+pub const WORKING: Light = Light { r: 0.788, g: 0.078, b: 0.102 }
+pub const MESSAGE: Light = Light { r: 1.0, g: 0.702, b: 0.651 }
+priv const INK: Light = Light { r: 1.0, g: 0.953, b: 0.925 }
+priv const NIGHT: Light = Light { r: 0.039, g: 0.012, b: 0.016 }
 
 @derive(Copy)
 pub enum Shape {

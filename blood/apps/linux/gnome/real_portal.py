@@ -9,9 +9,9 @@ import time
 from pathlib import Path
 
 from stage import (
-    CYAN,
     INK,
     MUTTER,
+    PALE,
     PLAY,
     SAID,
     SESSION,
@@ -79,10 +79,10 @@ BOTTOM = (450, 600, 0)
 ghost = start()
 answer("GNOME asks for the key", (38, 24))
 answer("then for Escape", (38, 24))
-explained = until(lambda: below_cursor(CYAN, BOTTOM) > 20, 3)
+explained = until(lambda: below_cursor(PALE, BOTTOM) > 20, 3)
 check("a bubble explains the next question", explained)
 answer("GNOME asks if we may type", (81, 157), (38, 24))
-ready = until(lambda: below_cursor(CYAN, BOTTOM) > 20 and below_cursor(INK, BOTTOM) > 100, 3)
+ready = until(lambda: below_cursor(PALE, BOTTOM) > 20 and below_cursor(INK, BOTTOM) > 100, 3)
 check("then a bubble says Ghost is ready", ready)
 
 focus("text")

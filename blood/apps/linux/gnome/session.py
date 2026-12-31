@@ -4,10 +4,10 @@ import subprocess
 import time
 
 from stage import (
-    CYAN,
-    GREEN,
     INK,
+    PALE,
     PLAY,
+    RED,
     SAID,
     below_cursor,
     call,
@@ -119,8 +119,8 @@ seen = {}
 
 def look():
     # Between two words the bars are low, so look a few times.
-    green = [below_cursor(GREEN) for _ in range(4)]
-    seen.update(muted=muted(), music=music(), green=green)
+    red = [below_cursor(RED) for _ in range(4)]
+    seen.update(muted=muted(), music=music(), red=red)
     press("cancel", True)
 
 
@@ -134,7 +134,7 @@ check("the music was paused", seen["music"][-1:] == ["player: Pause"], seen)
 check("and plays on", until(lambda: music().count("player: Play") == plays + 1, 2), music())
 check(
     "the bubble showed the voice, right below the cursor",
-    min(seen["green"]) > 50 and max(seen["green"]) > 150,
+    min(seen["red"]) > 50 and max(seen["red"]) > 150,
     seen,
 )
 
@@ -154,7 +154,7 @@ check(
     end,
     held(),
 )
-check("the bubble says so", until(lambda: below_cursor(CYAN) > 20, 2))
+check("the bubble says so", until(lambda: below_cursor(PALE) > 20, 2))
 paste()
 there = until(lambda: held()["chat"].startswith("Many people"), 3)
 check("the words are on the clipboard", there, held())

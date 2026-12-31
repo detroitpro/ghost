@@ -166,9 +166,7 @@ pub fn Bus.call(mut b: Bus, move c: Call) -> Vec<Value> needs { std.sys.Net, std
 pub fn Bus.call_within(mut b: Bus, move c: Call, timeout_ns: u64) -> Vec<Value>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
     let end = std.sys.Clock.now() + timeout_ns
-    let Call { to, path, interface, member, body } = move c
-    let serial = b.post(Message { kind: .Call, path: move path, interface: move interface, member: move member,
-        destination: move to, body: move body })?
+    let serial = b.start(move c)?
     loop {
         let .Some(m) = b.receive(end)? else { fail .TimedOut }
         if m.reply_to == serial && m.kind is .Return { return m.body }
@@ -176,10 +174,43 @@ pub fn Bus.call_within(mut b: Bus, move c: Call, timeout_ns: u64) -> Vec<Value>
             let why = if m.body.len() > 0 && m.body[0] is .Str(s) { s.clone() } else { "" }
             fail .Remote { name: m.error.clone(), message: move why }
         }
-        if m.kind is .Signal | .Call {
-            if b.waiting.len() == MAX_WAITING { let _ = b.waiting.try_remove(0) }
-            b.waiting.push(move m)
+        b.keep(move m)
+    }
+}
+
+/// Makes many calls at once and waits for all answers together, so that a hundred take about as long as one.
+/// `.None` for a call that got an error, or no answer in time.
+pub fn Bus.call_all(mut b: Bus, move calls: Vec<Call>, timeout_ns: u64) -> Vec<Option<Vec<Value>>>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let end = std.sys.Clock.now() + timeout_ns
+    let answers: Vec<Option<Vec<Value>>> = []
+    let asked: Map<u32, u64> = Map.new()
+    for c in move calls {
+        asked.insert(b.start(move c)?, answers.len())
+        answers.push(.None)
+    }
+    while !asked.is_empty() {
+        let .Some(m) = b.receive(end)? else { break }
+        if m.kind is .Return | .Error && asked.remove(m.reply_to) is .Some(at) {
+            if m.kind is .Return { answers[at] = .Some(m.body) }
+        } else {
+            b.keep(move m)
         }
+    }
+    answers
+}
+
+priv fn Bus.start(mut b: Bus, move c: Call) -> u32 needs { std.sys.Net } fails { Error } {
+    let Call { to, path, interface, member, body } = move c
+    b.post(Message { kind: .Call, path: move path, interface: move interface, member: move member,
+        destination: move to, body: move body })?
+}
+
+/// Keeps a message that came while we waited for something else.
+priv fn Bus.keep(mut b: Bus, move m: Message) {
+    if m.kind is .Signal | .Call {
+        if b.waiting.len() == MAX_WAITING { let _ = b.waiting.try_remove(0) }
+        b.waiting.push(move m)
     }
 }
 

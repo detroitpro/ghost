@@ -3,5 +3,8 @@ Package {
     name: "desk"
     entry: "desk.main"
     caps: [.Clock, .Env, .Net, .Stdio]
-    deps: [Dep { name: "dbus", caps: [.Clock, .Env, .Net] }]
+    deps: [
+        Dep { name: "dbus", caps: [.Clock, .Env, .Net] }
+        Dep { name: "desktop", caps: [.Clock, .Env, .Net] }
+    ]
 }

@@ -392,6 +392,10 @@ jobs:
           key: speech-${{ hashFiles('blood/apps/read_try/test.sh') }}
       - name: speech to text
         run: blood/apps/read_try/test.sh
+      - name: a whole dictation
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends libglib2.0-bin
+          blood/apps/linux/test.sh
 
   # The one check main's ruleset requires, so adding or renaming a job above needs no
   # settings change. Succeeds when `changes` passed and every other job either passed or

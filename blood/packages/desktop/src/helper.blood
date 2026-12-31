@@ -1,0 +1,89 @@
+/// Ghost's helper inside GNOME Shell (`apps/desktop/gnome-shell`). It writes text straight at the cursor, any letter,
+/// all at once, and it knows what kind of field that is. Ghost works without it too.
+namespace desktop
+
+priv const HELPER: str = "dev.heka.Ghost.Desktop"
+/// The helper answers at once or not at all. Dictation never waits for it.
+priv const HELPER_WAIT: u64 = 250_000_000
+
+/// What the helper says when a dictation begins.
+@derive(std.Json, Eq, Show)
+pub struct Aim {
+    /// Text can be written for this number, once, as long as nothing moved.
+    pub generation: u64
+    pub app_id: Option<str> = .None
+    pub wm_class: Option<str> = .None
+    /// Which window. Helpers from before the Blood version don't say.
+    pub window: Option<u64> = .None
+    pub has_text_input: bool = false
+    pub sensitive: bool = false
+}
+
+@derive(std.Json, Copy, Eq, Show)
+priv struct TextInput { sensitive: bool = false }
+
+/// What the helper says about right now.
+@derive(std.Json, Eq, Show)
+pub struct Now {
+    pub app_id: Option<str> = .None
+    pub wm_class: Option<str> = .None
+    pub window: Option<u64> = .None
+    pub overview: bool = false
+    priv text_input: Option<TextInput> = .None
+}
+
+priv fn name(app_id: Option<str>, wm_class: Option<str>) -> str {
+    let id = (app_id ?? "").trim()
+    if id.is_empty() { (wm_class ?? "").trim() } else { id }
+}
+
+pub fn Aim.app(a: Aim) -> str { name(a.app_id, a.wm_class) }
+
+pub fn Now.app(n: Now) -> str { name(n.app_id, n.wm_class) }
+
+/// A password field, or GNOME's own search, which counts as one.
+pub fn Now.is_secret(n: Now) -> bool { n.overview || (n.text_input is .Some(t) && t.sensitive) }
+
+priv fn helper(mut b: dbus.Bus, member: str, move body: Vec<dbus.Value>) -> Option<dbus.Value>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let answer = b.call_within(dbus.Call { to: HELPER, path: "/dev/heka/Ghost/Desktop", interface: HELPER, member: member.clone(),
+        body: move body }, HELPER_WAIT) catch {
+        dbus.Error.Remote { .. } | dbus.Error.TimedOut => return .None,
+        e => fail e,
+    }
+    if answer.is_empty() { .None } else { .Some(answer[0].clone()) }
+}
+
+/// A dictation begins here. `.None` without the helper.
+pub fn aim(mut b: dbus.Bus) -> Option<Aim> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    if helper(mut b, "BeginDictation", [])? is .Some(.Str(json)) { return decoded<Aim>(json) }
+    .None
+}
+
+pub fn now(mut b: dbus.Bus) -> Option<Now> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    if helper(mut b, "Where", [])? is .Some(.Str(json)) { return decoded<Now>(json) }
+    .None
+}
+
+/// Writes at the cursor. False when the field isn't the same any more, is for passwords, or takes no text this way.
+pub fn commit(mut b: dbus.Bus, aim: Aim, words: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    helper(mut b, "CommitText", [.U64(aim.generation), dbus.text(words)])? == .Some(.Bool(true))
+}
+
+/// A helper that says something odd is as good as none.
+priv fn decoded<T: std.Json>(json: str) -> Option<T> {
+    match try std.json.decode<T>(json) {
+        .Ok(t) => .Some(move t),
+        .Err(_) => .None,
+    }
+}
+
+test "reads what the helper says" {
+    let aim = decoded<Aim>(r#"{"generation":7,"app_id":null,"wm_class":" kitty ","has_text_input":true,"sensitive":false,"caret":[1,2,3]}"#)
+    assert aim is .Some(a) && a.generation == 7 && a.has_text_input && a.app() == "kitty"
+    let now = decoded<Now>(r#"{"pointer":[0,0],"overview":false,"text_input":{"purpose":8,"sensitive":true},"app_id":"x.desktop","workspace":0}"#)
+    assert now is .Some(n) && n.is_secret() && n.app() == "x.desktop"
+    assert decoded<Now>(r#"{"overview":false,"text_input":null}"#) is .Some(quiet) && !quiet.is_secret()
+    assert decoded<Now>(r#"{"overview":true}"#) is .Some(search) && search.is_secret()
+    assert decoded<Aim>("no").is_none()
+}

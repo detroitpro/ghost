@@ -8,6 +8,14 @@ priv struct Script {
     escapes: Vec<u64> = []
     says: str = "hello there"
     fields: Vec<(u64, Field)> = []
+    /// Without the helper everything is typed key by key, after a question that takes this long.
+    helper: bool = true
+    question_ms: u64 = 100
+    typing_ms: u64 = 20
+    /// The helper doesn't notice that a field is for passwords. The accessibility bus does.
+    blind: bool = false
+    /// Typing stops in the middle.
+    stumbles: bool = false
     broken: Vec<Trouble> = []
     /// A pause makes Ghost read along, which takes this long.
     slow_ms: u64 = 0
@@ -18,6 +26,10 @@ priv struct Seen {
     sent: u64 = 0
     finger: Finger = Finger {}
     down_at: u64 = 0
+    /// Since when Ghost has Escape.
+    escape: Option<u64> = .None
+    aimed: Field = Field {}
+    keys: bool = false
     open: bool = false
     quiet: bool = false
     mood: Mood = .Resting
@@ -51,7 +63,13 @@ priv fn press(seen: Shared<Mutex<Seen>>) -> Option<Press> needs { std.sys.Clock 
     }
 }
 
-priv layer World(move script: Script): Key, Listener, Screen, Hand, Room, Memory, Face, Stage
+priv fn keyboard_at(script: Script, now: u64) -> Field {
+    let field = Field { window: "editor", app: "notes" }
+    for (when, f) in script.fields { if when * MS <= now { field = f.clone() } }
+    field
+}
+
+priv layer World(move script: Script): Key, Escape, Listener, Desk, Room, Memory, Face, Stage
     needs { std.sys.Clock, std.sys.Clock.TestControl } {
     let seen: Shared<Mutex<Seen>> = opened(script)
     fn look() -> Seen { seen.with_mutex { s => s.clone() } }
@@ -64,14 +82,20 @@ priv layer World(move script: Script): Key, Listener, Screen, Hand, Room, Memory
             assert std.sys.Clock.now() < 1_000_000 * MS
         }
     }
-    fn escaped() -> bool {
+    fn take() {
+        let now = std.sys.Clock.now()
+        seen.with_mutex { mut s => s.escape = .Some(now) }
+    }
+    fn pressed() -> bool {
         let now = std.sys.Clock.now()
         seen.with_mutex { s =>
             let any = false
-            for at in s.script.escapes { any = any || (at * MS <= now && at * MS >= s.down_at) }
+            assert s.escape.is_some()
+            for at in s.script.escapes { any = any || (at * MS <= now && at * MS >= (s.escape ?? now)) }
             any
         }
     }
+    fn give_back() { seen.with_mutex { mut s => s.escape = .None } }
     fn start() fails { Trouble } {
         let broken = seen.with_mutex { mut s =>
             assert !s.open
@@ -99,18 +123,49 @@ priv layer World(move script: Script): Key, Listener, Screen, Hand, Room, Memory
         })
     }
     fn stop() { seen.with_mutex { mut s => s.open = false } }
-    fn field() -> Field {
-        let now = std.sys.Clock.now() / MS
-        seen.with_mutex { s =>
-            let f = Field { id: "editor", app: "notes" }
-            for (when, field) in s.script.fields { if when <= now { f = field.clone() } }
-            f
+    fn aim() -> Field {
+        let now = std.sys.Clock.now()
+        seen.with_mutex { mut s =>
+            s.aimed = keyboard_at(s.script, now)
+            s.aimed.clone()
         }
     }
-    fn write(words: Words) fails { Trouble } {
-        if seen.with_mutex({ s => s.script.broken.contains(.CannotType) }) { fail .CannotType }
-        seen.with_mutex { mut s => s.written.push(words.reveal().to_owned()) }
+    fn field() -> Field {
+        let now = std.sys.Clock.now()
+        seen.with_mutex { s => keyboard_at(s.script, now) }
     }
+    fn write(words: Words) -> bool {
+        let now = std.sys.Clock.now()
+        seen.with_mutex { mut s =>
+            let field = keyboard_at(s.script, now)
+            let can = s.script.helper && (s.script.blind || !field.secret) && s.aimed.still(field)
+            assert !can || !field.secret
+            if can { s.written.push(words.reveal().to_owned()) }
+            can
+        }
+    }
+    fn open_keys() fails { Trouble } {
+        let (long, broken) = seen.with_mutex { mut s =>
+            let broken = s.script.broken.contains(.CannotType)
+            s.keys = !broken
+            (s.script.question_ms, broken)
+        }
+        pass(long)
+        if broken { fail .CannotType }
+    }
+    fn type(words: Words) fails { Trouble } {
+        let now = std.sys.Clock.now()
+        let (stumbles, long) = seen.with_mutex { mut s =>
+            let field = keyboard_at(s.script, now)
+            // The heart of it all: no letter ever goes anywhere else.
+            assert s.keys && !field.secret && s.aimed.still(field)
+            if !s.script.stumbles { s.written.push(words.reveal().to_owned()) }
+            (s.script.stumbles, s.script.typing_ms)
+        }
+        pass(long)
+        if stumbles { fail .CannotType }
+    }
+    fn close_keys() { seen.with_mutex { mut s => s.keys = false } }
     fn copy(words: Words) fails { Trouble } {
         if seen.with_mutex({ s => s.script.broken.contains(.CannotCopy) }) { fail .CannotCopy }
         seen.with_mutex { mut s => s.copied.push(words.reveal().to_owned()) }
@@ -121,7 +176,7 @@ priv layer World(move script: Script): Key, Listener, Screen, Hand, Room, Memory
     fn show(mood: Mood) { seen.with_mutex { mut s => s.mood = mood } }
 }
 
-priv fn play() -> (Outcome, Seen) needs { Key, Listener, Screen, Hand, Room, Memory, Face, Stage, std.sys.Clock } {
+priv fn play() -> (Outcome, Seen) needs { Key, Escape, Listener, Desk, Room, Memory, Face, Stage, std.sys.Clock } {
     let outcome = once()
     (outcome, Stage.look())
 }
@@ -166,7 +221,7 @@ test "Escape drops everything" {
 }
 
 test "a password field gets nothing, and the microphone stays closed" {
-    let secret = Field { id: "login", secret: true }
+    let secret = Field { window: "login", secret: true }
     provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], fields: [(0, secret)] }) } {
         let (outcome, seen) = play()
         assert outcome == .Secret
@@ -175,7 +230,7 @@ test "a password field gets nothing, and the microphone stays closed" {
 }
 
 test "a password field that got the keyboard meanwhile gets nothing either" {
-    let secret = Field { id: "login", secret: true }
+    let secret = Field { window: "login", secret: true }
     provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], fields: [(500, secret)] }) } {
         let (outcome, seen) = play()
         assert outcome == .Secret
@@ -184,7 +239,7 @@ test "a password field that got the keyboard meanwhile gets nothing either" {
 }
 
 test "in another window the words go to the clipboard" {
-    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], fields: [(500, Field { id: "chat" })] }) } {
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], fields: [(500, Field { window: "chat" })] }) } {
         let (outcome, seen) = play()
         assert outcome == .Copied(.Moved)
         assert seen.copied == ["hello there"]
@@ -222,6 +277,48 @@ test "a tap is a tap, even when Ghost was busy" {
     }
 }
 
+test "without the helper it is typed, unless the keyboard moved during the question" {
+    let presses: Vec<(u64, bool)> = [(0, true), (900, false)]
+    provide { std.sys.Clock.Test, World(Script { presses: presses.clone(), helper: false }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Written(11) && seen.written == ["hello there"] && seen.copied.is_empty()
+    }
+    let chat = Field { window: "chat" }
+    provide { std.sys.Clock.Test, World(Script { presses: presses.clone(), helper: false, question_ms: 5000, fields: [(3000, chat)] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Copied(.Moved) && seen.written.is_empty() && seen.copied == ["hello there"]
+    }
+    provide { std.sys.Clock.Test, World(Script { presses: move presses, helper: false, says: "café" }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Copied(.CannotType) && seen.copied == ["café"]
+    }
+}
+
+test "a password field gets nothing, even when the helper doesn't know it is one" {
+    let secret = Field { window: "editor", app: "notes", secret: true }
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], fields: [(500, secret)], blind: true }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Secret && seen.written.is_empty() && seen.copied.is_empty() && seen.kept.is_empty()
+    }
+}
+
+test "when the keyboard moves during typing, the clipboard has all of it" {
+    let chat = Field { window: "chat" }
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], helper: false, typing_ms: 1000, fields: [(1800, chat)] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Copied(.Halfway) && seen.copied == ["hello there"]
+    }
+}
+
+test "the keyboard is where it was, as far as anyone can tell" {
+    let a = Field { place: "7", window: "1", app: "notes" }
+    assert a.still(a)
+    assert !a.still(Field { place: "8", ..a.clone() }) && !a.still(Field { window: "2", ..a.clone() })
+    assert !a.still(Field { place: "", ..a.clone() })
+    assert Field { app: "notes" }.still(a) && !Field { app: "chat" }.still(a)
+    assert Field {}.still(a)
+}
+
 /// Any mix of presses, Escape, slow reading, other windows and broken parts, and then one plain dictation. The
 /// promises must hold after each dictation, and the last one must work.
 test "whatever happens, Ghost keeps its promises" (seed: u64, mut t: std.Tape) {
@@ -233,14 +330,14 @@ test "whatever happens, Ghost keeps its promises" (seed: u64, mut t: std.Tape) {
         at += t.pick(4) * t.pick(400) + t.pick(60)
         match t.pick(9) {
             0 => escapes.push(at),
-            1 | 2 => fields.push((at, Field { id: "f${t.pick(3)}", secret: t.pick(3) == 0 })),
+            1 | 2 => fields.push((at, Field { window: if t.pick(2) == 0 { "editor" } else { "other" }, app: "notes", secret: t.pick(3) == 0 })),
             n => presses.push((at, n % 2 == 0)),
         }
     }
     presses.push((at + 2000, false))
     escapes.push(at + 4000)
     let last = at + 8000
-    fields.push((last, Field { id: "editor" }))
+    fields.push((last, Field { window: "editor", app: "notes" }))
     presses.push((last, true))
     presses.push((last + 1000, false))
     let broken: Vec<Trouble> = []
@@ -248,9 +345,11 @@ test "whatever happens, Ghost keeps its promises" (seed: u64, mut t: std.Tape) {
         if t.pick(6) == 0 { broken.push(trouble) }
     }
     let silent = t.pick(5) == 0
-    let works = broken.is_empty() && !silent
+    let stumbles = t.pick(5) == 0
+    let works = broken.is_empty() && !silent && !stumbles
     let script = Script { presses: move presses, escapes: move escapes, fields: move fields, broken: move broken,
-        says: if silent { " " } else { "hello there" }, slow_ms: t.pick(3) * 700 }
+        says: if silent { " " } else { "hello there" }, slow_ms: t.pick(3) * 700,
+        helper: t.pick(2) == 0, question_ms: t.pick(2) * 3000, typing_ms: t.pick(2) * 1000, blind: t.pick(2) == 0, stumbles }
     provide { std.sys.Clock.Test, World(move script) } {
         let before: u64 = 0
         loop {
@@ -258,10 +357,12 @@ test "whatever happens, Ghost keeps its promises" (seed: u64, mut t: std.Tape) {
             let seen = Stage.look()
             assert !seen.open
             assert !seen.quiet
+            assert !seen.keys
+            assert seen.escape.is_none()
             assert seen.mood == .Resting
             let out = seen.written.len() + seen.copied.len() - before
             before += out
-            assert out == (if outcome is .Written(_) | .Copied(_) { 1 } else { 0 })
+            assert out == (if outcome is .Written(_) | .Copied(_) { 1 } else { 0 }) || outcome == .Copied(.Halfway)
             if seen.down_at >= last * MS {
                 assert !works || outcome == .Written(11)
                 break

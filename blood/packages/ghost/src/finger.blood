@@ -11,8 +11,13 @@ pub struct Finger {
     priv up: Option<u64> = .None
 }
 
+pub fn Finger.new() -> Finger { Finger {} }
+
 /// The desktop says something about the key.
 pub fn Finger.sent(mut f: Finger, press: Press) { f.sent.push(press) }
+
+/// Whether it is still open what the last thing was, so that looking again later makes sense.
+pub fn Finger.unsure(f: Finger) -> bool { f.up.is_some() || !f.sent.is_empty() }
 
 /// The next thing the finger did, if it is certain by now.
 pub fn Finger.next(mut f: Finger, now: u64) -> Option<Press> {

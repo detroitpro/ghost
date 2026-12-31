@@ -1,0 +1,94 @@
+/// `ghost.Desk` on Linux: the accessibility bus says what the text field is, GNOME's helper writes, and where there is no
+/// helper the portal types.
+namespace desktop
+
+priv const TYPING: str = "typing"
+
+/// The lines to the desktop that are open.
+pub linear struct Lines {
+    session: dbus.Bus
+    portal: Portal
+    aim: Option<Aim>
+    keys: Option<Keyboard>
+    /// A line broke. Everything has to be opened again.
+    pub broken: bool
+}
+
+/// `app` is the name the desktop knows us by.
+pub fn Lines.open(app: str) -> Lines needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let portal = Portal.open(app, false)?
+    let session = dbus.Bus.session() catch { e => {
+        Portal.close(move portal)
+        fail refusal(e)
+    } }
+    Lines { session: move session, portal: move portal, aim: .None, keys: .None, broken: false }
+}
+
+pub fn Lines.close(move l: Lines) needs { std.sys.Net, std.sys.Poll } {
+    let Lines { session, portal, aim: _, keys: _, broken: _ } = move l
+    let _ = dbus.Bus.close(move session)
+    Portal.close(move portal)
+}
+
+priv fn field(what: Focus, app: str, window: Option<u64>, secret: bool) -> ghost.Field {
+    ghost.Field { place: if what is .Text(node) { "${node.bus}${node.path}" } else { "" }, app: app.clone(),
+        window: if window is .Some(w) { "$w" } else { "" }, secret: secret || what is .Password }
+}
+
+pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
+    needs { Objects, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn aim() -> ghost.Field {
+        let what = focus(root())
+        lines.with_mutex { mut l =>
+            let got = l.heard(try aim(mut l.session)) ?? .None
+            l.aim = got.clone()
+            match got {
+                .Some(a) => field(what, a.app(), a.window, a.sensitive),
+                .None => field(what, "", .None, false),
+            }
+        }
+    }
+    fn field() -> ghost.Field {
+        let what = focus(root())
+        let got = lines.with_mutex { mut l => l.heard(try now(mut l.session)) ?? .None }
+        match got {
+            .Some(n) => field(what, n.app(), n.window, n.is_secret()),
+            .None => field(what, "", .None, false),
+        }
+    }
+    fn write(words: ghost.Words) -> bool {
+        lines.with_mutex { mut l =>
+            let .Some(a) = l.aim.take() else { return false }
+            a.has_text_input && (l.heard(try commit(mut l.session, a, words.reveal().to_owned())) ?? false)
+        }
+    }
+    fn open_keys() fails { ghost.Trouble } {
+        lines.with_mutex { mut l =>
+            let again = l.heard(try recall(mut l.session, TYPING)) ?? .None
+            let old: Option<str> = if again is .Some(token) { .Some(token.expose().to_owned()) } else { .None }
+            let k = l.portal.keyboard(old) catch { _ => fail .CannotType }
+            // Each use gives a new token, and the old one is used up.
+            if k.again is .Some(token) { let _ = l.heard(try remember(mut l.session, TYPING, std.Redacted.new(token.clone()))) }
+            l.keys = .Some(k)
+        }
+    }
+    fn type(words: ghost.Words) fails { ghost.Trouble } {
+        lines.with_mutex { mut l =>
+            let .Some(k) = l.keys.clone() else { fail .CannotType }
+            l.portal.type(k, words.reveal().to_owned()) catch { _ => fail .CannotType }
+        }
+    }
+    fn close_keys() { lines.with_mutex { mut l => if l.keys.take() is .Some(k) { l.portal.end(k.session) } } }
+    fn copy(_words: ghost.Words) fails { ghost.Trouble } { fail .CannotCopy }
+}
+
+/// What came back, and a note when the line itself is broken.
+priv fn Lines.heard<T>(mut l: Lines, move got: Result<T, dbus.Error>) -> Option<T> {
+    match move got {
+        .Ok(t) => .Some(move t),
+        .Err(e) => {
+            if e is .Broken(_) | .NoBus { l.broken = true }
+            .None
+        },
+    }
+}

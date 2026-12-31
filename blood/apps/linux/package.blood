@@ -1,0 +1,13 @@
+/// Ghost for Linux: one program that watches the key, listens, reads and writes.
+Package {
+    name: "linux"
+    entry: "linux.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "desktop", caps: [.Clock, .Env, .Net] }
+        Dep { name: "dbus", caps: [.Clock, .Env, .Net] }
+        Dep { name: "ghost", caps: [] }
+        Dep { name: "pulse", caps: [.Clock, .Env, .Fs, .Net] }
+        Dep { name: "tinyasr", caps: [.Scheduler] }
+    ]
+}

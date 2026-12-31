@@ -1,0 +1,177 @@
+/// Which text field has the keyboard, asked over the desktop's accessibility bus (AT-SPI). Only what kind of thing it
+/// is gets read, never its text or its name.
+///
+/// Many apps say nothing there: Electron apps unless told to, many terminals, some old X11 apps. That is `Unknown`,
+/// and never taken for a yes.
+namespace desktop
+
+/// One thing on the screen: the program it belongs to and its place there.
+@derive(Eq, Show)
+pub struct Node { pub bus: str, pub path: str }
+
+@derive(Eq, Show)
+pub enum Focus {
+    /// A text field one may write in.
+    Text { node: Node }
+    Password
+    Unknown
+}
+
+/// Asks all of them the same question at once. `.None` for one that doesn't answer.
+pub service Objects { fn ask(question: str, of: [Node]) -> Vec<Option<dbus.Value>>; }
+
+// Numbers from AT-SPI's `atspi-constants.h`: bits in the state, and a role.
+priv const ACTIVE: u64 = 1 << 1
+priv const DEFUNCT: u64 = 1 << 6
+priv const EDITABLE: u64 = 1 << 7
+priv const FOCUSED: u64 = 1 << 12
+priv const SHOWING: u64 = 1 << 25
+priv const MANAGES_DESCENDANTS: u64 = 1 << 31
+priv const READ_ONLY: u64 = 1 << 43
+priv const PASSWORD_TEXT: u32 = 40
+
+/// How much is looked at before giving up. A page with more than this is rare, and a wrong guess is worse than none.
+priv const MOST_APPS: u64 = 96
+priv const MOST_WINDOWS: u64 = 24
+priv const MOST_CHILDREN: u64 = 400
+priv const MOST_NODES: u64 = 2500
+
+priv fn children(of: [Node], most: u64) -> Vec<Vec<Node>> needs { Objects } {
+    let all: Vec<Vec<Node>> = []
+    for answer in Objects.ask("GetChildren", of) {
+        let nodes: Vec<Node> = []
+        if answer is .Some(.Array(list)) {
+            for item in list.items {
+                if nodes.len() < most && item is .Struct(pair) && pair.items.len() == 2
+                    && pair.items[0] is .Str(bus) && pair.items[1] is .Path(path) {
+                    nodes.push(Node { bus: bus.clone(), path: path.clone() })
+                }
+            }
+        }
+        all.push(move nodes)
+    }
+    all
+}
+
+/// The states of each as bits. Zero for one that doesn't answer, so it is neither showing nor focused.
+priv fn states(of: [Node]) -> Vec<u64> needs { Objects } {
+    let all: Vec<u64> = []
+    for answer in Objects.ask("GetState", of) {
+        let bits: u64 = 0
+        if answer is .Some(.Array(list)) && list.items.len() == 2 && list.items[0] is .U32(low) && list.items[1] is .U32(high) {
+            bits = low.to_u64() | (high.to_u64() << 32)
+        }
+        all.push(bits)
+    }
+    all
+}
+
+/// The one window that says it is active. `.None` when none or several do.
+priv fn window(root: Node) -> Option<Node> needs { Objects } {
+    let apps = children([root.clone()], MOST_APPS)
+    let windows: Vec<Node> = []
+    for each in children(apps[0], MOST_WINDOWS) { windows.append_cloned(each) }
+    let found: Option<Node> = .None
+    let says = states(windows)
+    for i in 0..windows.len() {
+        if says[i] & ACTIVE != 0 && says[i] & DEFUNCT == 0 {
+            if found.is_some() { return .None }
+            found = .Some(windows[i].clone())
+        }
+    }
+    found
+}
+
+/// What has the keyboard, under the desktop's `root`.
+pub fn focus(root: Node) -> Focus needs { Objects } {
+    let .Some(top) = window(root) else { return .Unknown }
+    let open: Vec<Node> = [move top]
+    let seen: u64 = 0
+    while open.try_pop() is .Some(node) {
+        let answers = children([move node], MOST_CHILDREN)
+        let inside = answers[0].view_of()
+        let says = states(inside)
+        seen += inside.len()
+        if seen > MOST_NODES { return .Unknown }
+        for i in 0..inside.len() {
+            if says[i] & FOCUSED != 0 && says[i] & DEFUNCT == 0 { return kind(inside[i], says[i]) }
+        }
+        // What doesn't show can't have the keyboard. A long list that makes its lines on demand isn't walked.
+        for i in 0..inside.len() {
+            let at = inside.len() - 1 - i
+            if says[at] & SHOWING != 0 && says[at] & (DEFUNCT | MANAGES_DESCENDANTS) == 0 { open.push(inside[at].clone()) }
+        }
+    }
+    .Unknown
+}
+
+priv fn kind(node: Node, state: u64) -> Focus needs { Objects } {
+    let role = Objects.ask("GetRole", [node.clone()])
+    let can = Objects.ask("GetInterfaces", [node.clone()])
+    if role[0] is .Some(.U32(r)) && r == PASSWORD_TEXT { return .Password }
+    if state & EDITABLE == 0 || state & READ_ONLY != 0 { return .Unknown }
+    if can[0] is .Some(.Array(list)) && list.items.contains(dbus.Value.Str("org.a11y.atspi.EditableText")) { return .Text(node.clone()) }
+    .Unknown
+}
+
+/// The line to the accessibility bus. It is opened when first needed, and again after it broke.
+pub linear struct Screen { priv bus: Option<dbus.Bus> }
+
+pub fn Screen.open() -> Screen { Screen { bus: .None } }
+
+pub fn Screen.close(move s: Screen) needs { std.sys.Net, std.sys.Poll } {
+    let Screen { bus } = move s
+    hang_up(move bus)
+}
+
+priv fn hang_up(move bus: Option<dbus.Bus>) needs { std.sys.Net, std.sys.Poll } {
+    match move bus {
+        .Some(b) => { let _ = dbus.Bus.close(move b) },
+        .None => {},
+    }
+}
+
+/// Asks over the accessibility bus. An app that hangs gets no more time than all of them together.
+pub layer Objects.Live(screen: std.sync.Shared<std.sync.Mutex<Screen>>): Objects
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn ask(question: str, of: [Node]) -> Vec<Option<dbus.Value>> {
+        screen.with_mutex { mut s => s.ask(question, of) }
+    }
+}
+
+priv fn Screen.ask(mut s: Screen, question: str, of: [Node]) -> Vec<Option<dbus.Value>>
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let answers: Vec<Option<dbus.Value>> = Vec.filled(of.len(), .None)
+    let calls = [dbus.Call { to: n.bus.clone(), path: n.path.clone(), interface: "org.a11y.atspi.Accessible",
+        member: question.clone() } for n in of]
+    let bus = match std.mem.replace(mut s.bus, .None) {
+        .Some(b) => move b,
+        .None => accessibility() catch {
+            dbus.Error.NoBus | dbus.Error.TimedOut | dbus.Error.Broken { .. } | dbus.Error.Remote { .. } => return answers,
+        },
+    }
+    match try bus.call_all(move calls, 200_000_000) {
+        .Ok(all) => {
+            hang_up(std.mem.replace(mut s.bus, .Some(move bus)))
+            for i in 0..of.len() {
+                if all[i] is .Some(body) && body.len() == 1 { answers[i] = .Some(body[0].clone()) }
+            }
+        },
+        .Err(_) => { let _ = dbus.Bus.close(move bus) },
+    }
+    answers
+}
+
+/// The accessibility bus is a bus of its own. The session bus knows where.
+priv fn accessibility() -> dbus.Bus
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let session = dbus.Bus.session()?
+    defer dbus.Bus.close(move session)
+    let answer = session.call_within(dbus.Call { to: "org.a11y.Bus", path: "/org/a11y/bus", interface: "org.a11y.Bus",
+        member: "GetAddress" }, 1_000_000_000)?
+    if answer.len() == 1 && answer[0] is .Str(address) && dbus.socket_path(address) is .Some(path) { return dbus.Bus.open(path)? }
+    fail .NoBus
+}
+
+/// Everything on the screen.
+pub fn root() -> Node { Node { bus: "org.a11y.atspi.Registry", path: "/org/a11y/atspi/accessible/root" } }

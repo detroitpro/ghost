@@ -21,8 +21,9 @@ function signals() {
     };
 }
 
-const mkWindow = (appId, wmClass) => ({
+const mkWindow = (id, appId, wmClass) => ({
     _appId: appId,
+    get_id: () => id,
     get_frame_rect: () => ({x: -720, y: 25, width: 640, height: 480}),
     is_fullscreen: () => false,
     get_gtk_application_id: () => appId,
@@ -30,8 +31,8 @@ const mkWindow = (appId, wmClass) => ({
     get_wm_class_instance: () => wmClass,
 });
 
-const winCode = mkWindow('code.desktop', 'Code');
-const winSlack = mkWindow('com.slack.Slack.desktop', 'Slack');
+const winCode = mkWindow(7, 'code.desktop', 'Code');
+const winSlack = mkWindow(8, 'com.slack.Slack.desktop', 'Slack');
 let focused = winCode;
 const display = {
     ...signals(),
@@ -119,6 +120,7 @@ check(
     where.focus_fullscreen === false &&
     where.app_id === 'code.desktop' &&
     where.wm_class === 'Code' &&
+    where.window === 7 &&
     where.workspace === 2 &&
     where.text_input.sensitive === false,
     `Unexpected Where(): ${JSON.stringify(where)}`,
@@ -130,6 +132,7 @@ check(
     b1.generation > 0 &&
     b1.app_id === 'code.desktop' &&
     b1.wm_class === 'Code' &&
+    b1.window === 7 &&
     b1.has_text_input === true &&
     b1.sensitive === false &&
     b1.caret.join(',') === '1,2,18',

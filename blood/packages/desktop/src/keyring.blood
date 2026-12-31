@@ -1,0 +1,57 @@
+/// Small secrets in the desktop's own keyring (GNOME Keyring, KWallet). They stay on this computer: the keyring gets
+/// them over the session bus, which only this user's programs can use.
+namespace desktop
+
+priv const RING: str = "org.freedesktop.secrets"
+priv const SERVICE: str = "org.freedesktop.Secret.Service"
+
+priv fn ring(mut b: dbus.Bus, path: str, interface: str, member: str, move body: Vec<dbus.Value>) -> Vec<dbus.Value>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    b.call_within(dbus.Call { to: RING, path: path.clone(), interface: interface.clone(), member: member.clone(), body: move body },
+        5_000_000_000)?
+}
+
+priv fn first_path(v: Vec<dbus.Value>, at: u64) -> Option<str> {
+    if v.len() <= at { return .None }
+    match v[at] {
+        .Path(p) => .Some(p.clone()),
+        .Array(list) if !list.items.is_empty() => first_path(list.items, 0),
+        _ => .None,
+    }
+}
+
+priv fn labels(name: str) -> dbus.Value {
+    .Array(dbus.List { of: "{ss}", items: [.Entry(dbus.Values { items: [dbus.text("app"), dbus.text("ghost")] }),
+        .Entry(dbus.Values { items: [dbus.text("name"), dbus.text(name)] })] })
+}
+
+priv fn talk(mut b: dbus.Bus) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let opened = ring(mut b, "/org/freedesktop/secrets", SERVICE, "OpenSession", [dbus.text("plain"), dbus.variant(dbus.text(""))])?
+    first_path(opened, 1) ?? fail .Broken("the keyring gave no session")
+}
+
+/// `.None` when there is none, or the keyring is locked.
+pub fn recall(mut b: dbus.Bus, name: str) -> Option<std.Redacted<str>>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let found = ring(mut b, "/org/freedesktop/secrets", SERVICE, "SearchItems", [labels(name)])?
+    let .Some(item) = first_path(found, 0) else { return .None }
+    let session = talk(mut b)?
+    let got = ring(mut b, item, "org.freedesktop.Secret.Item", "GetSecret", [.Path(session)])?
+    if got.len() == 1 && got[0] is .Struct(parts) && parts.items.len() == 4 && parts.items[2] is .Bytes(raw)
+        && (try std.bytes.to_str(raw)) is .Ok(secret) {
+        return .Some(std.Redacted.new(secret.clone()))
+    }
+    .None
+}
+
+/// Keeps it, in place of an earlier one with the same name. False when the keyring is locked.
+pub fn remember(mut b: dbus.Bus, name: str, secret: std.Redacted<str>) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let session = talk(mut b)?
+    let about = dbus.options([("org.freedesktop.Secret.Item.Label", dbus.text("Ghost: $name")),
+        ("org.freedesktop.Secret.Item.Attributes", labels(name))])
+    let sealed = dbus.structure([.Path(session), .Bytes([]), .Bytes(std.bytes.of_str(secret.expose())), dbus.text("text/plain")])
+    let made = ring(mut b, "/org/freedesktop/secrets/aliases/default", "org.freedesktop.Secret.Collection", "CreateItem",
+        [move about, move sealed, .Bool(true)])?
+    first_path(made, 0) is .Some(item) && item != "/"
+}

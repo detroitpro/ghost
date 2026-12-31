@@ -1,0 +1,59 @@
+namespace desktop
+
+/// A desktop written out: each line is a thing on the screen, its parent, its state, its role, and whether one can
+/// write in it.
+priv struct Thing { path: str, under: str, state: u64 = SHOWING, role: u32 = 0, text: bool = false, silent: bool = false }
+
+priv layer Drawn(things: Vec<Thing>): Objects {
+    fn ask(question: str, of: [Node]) -> Vec<Option<dbus.Value>> { [answer(things, question, n.path) for n in of] }
+}
+
+priv fn answer(things: Vec<Thing>, question: str, path: str) -> Option<dbus.Value> {
+    if question == "GetChildren" {
+        let inside = [dbus.structure([dbus.text(t.path), .Path(t.path.clone())]) for t in things if t.under == path && !t.silent]
+        return .Some(.Array(dbus.List { of: "(so)", items: move inside }))
+    }
+    let i = things.find_index({ t => t.path == path })?
+    let t = things[i].clone()
+    if t.silent { return .None }
+    match question {
+        "GetState" => .Some(.Array(dbus.List { of: "u", items: [.U32((t.state & 0xffffffff).to_u32()), .U32((t.state >> 32).to_u32())] })),
+        "GetRole" => .Some(.U32(t.role)),
+        _ => .Some(.Array(dbus.List { of: "s", items: if t.text { [dbus.text("org.a11y.atspi.EditableText")] } else { [] } })),
+    }
+}
+
+/// An editor with a page, a text field that has the keyboard, and a list; and a clock in the background.
+priv fn editor(field: Thing) -> Vec<Thing> {
+    [Thing { path: "clock", under: root().path }, Thing { path: "clock/window", under: "clock" },
+        Thing { path: "editor", under: root().path }, Thing { path: "editor/window", under: "editor", state: SHOWING | ACTIVE },
+        Thing { path: "list", under: "editor/window", state: SHOWING | MANAGES_DESCENDANTS },
+        Thing { path: "hidden", under: "editor/window", state: 0 }, Thing { path: "page", under: "editor/window" }, field.clone()]
+}
+
+test "finds the text field that has the keyboard" {
+    let field = Thing { path: "field", under: "page", state: SHOWING | FOCUSED | EDITABLE, text: true }
+    provide { Drawn(editor(field)) } { assert focus(root()) == .Text(Node { bus: "field", path: "field" }) }
+}
+
+test "a password field is one, whatever else it says" {
+    let field = Thing { path: "field", under: "page", state: SHOWING | FOCUSED | EDITABLE, role: PASSWORD_TEXT, text: true }
+    provide { Drawn(editor(field)) } { assert focus(root()) == .Password }
+}
+
+test "when in doubt, it says so" {
+    let base = Thing { path: "field", under: "page", state: SHOWING | FOCUSED | EDITABLE, text: true }
+    let odd: Vec<Thing> = [
+        Thing { state: SHOWING | FOCUSED, ..base.clone() },                          // can't be written in
+        Thing { state: SHOWING | FOCUSED | EDITABLE | READ_ONLY, ..base.clone() },
+        Thing { state: SHOWING | EDITABLE, ..base.clone() },                         // doesn't have the keyboard
+        Thing { text: false, ..base.clone() },
+        Thing { silent: true, ..base.clone() },
+        Thing { under: "hidden", ..base.clone() },
+        Thing { under: "list", ..base.clone() },
+    ]
+    for field in odd { provide { Drawn(editor(field)) } { assert focus(root()) == .Unknown } }
+    let two = editor(base)
+    two[1].state = SHOWING | ACTIVE
+    provide { Drawn(two) } { assert focus(root()) == .Unknown }
+}

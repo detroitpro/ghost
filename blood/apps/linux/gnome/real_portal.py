@@ -1,6 +1,6 @@
 """Runs inside the hidden GNOME session that `test.sh real` starts, with GNOME's own portal.
 
-It answers the questions in GNOME's windows and presses a real F8. It clicks where GNOME 50 has its
+It answers the questions in GNOME's windows and presses a real F7. It clicks where GNOME 50 has its
 buttons, so another GNOME may need other numbers.
 """
 
@@ -9,10 +9,13 @@ import time
 from pathlib import Path
 
 from stage import (
+    CYAN,
+    INK,
     MUTTER,
     PLAY,
     SAID,
     SESSION,
+    below_cursor,
     call,
     check,
     done,
@@ -28,7 +31,8 @@ from stage import (
     until,
 )
 
-ESCAPE, F8 = 1, 66
+# F10 is taken by a shortcut that someone made in Settings, so try.sh has to choose F7.
+ESCAPE, F7 = 1, 65
 
 
 def move(dx, dy):
@@ -64,26 +68,28 @@ def answer(what, *clicks):
 
 
 def dictate():
-    hold(F8, True)
+    hold(F7, True)
     until(lambda: said()[-1:] == ["Listening"], 3)
     subprocess.run(PLAY, check=True)
-    hold(F8, False)
+    hold(F7, False)
 
 
 ghost = start()
 answer("GNOME asks for the key", (38, 24))
 answer("then for Escape", (38, 24))
+ready = until(lambda: below_cursor(CYAN) > 20 and below_cursor(INK) > 100, 3)
+check("then a bubble says Ghost is ready", ready)
 
 focus("text")
 dictate()
 check("the words are in the text field", until(lambda: held()["text"] == SAID, 5), said(), held())
 
 focus("text")
-hold(F8, True)
+hold(F7, True)
 time.sleep(1)
 tap(ESCAPE)
 gone = until(lambda: said()[-1] == "Cancelled", 2)
-hold(F8, False)
+hold(F7, False)
 check("a real Escape drops it", gone and not any(texts().values()), said())
 
 # Without the helper when the dictation begins, it has to be typed. Then it may help the test again.

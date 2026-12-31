@@ -21,7 +21,13 @@ export SETTINGS="[org/gnome/shell]
 enabled-extensions=['ghost-desktop@heka.dev']
 welcome-dialog-last-shown-version='999'
 [org/gnome/desktop/interface]
-toolkit-accessibility=true"
+toolkit-accessibility=true
+[org/gnome/settings-daemon/plugins/media-keys]
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/mine/']
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/mine]
+name='Someone made this one in Settings'
+command='true'
+binding='F10'"
 export BEFORE="$portal"' echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; . "$root/blood/tools/own-sound.sh"
   pactl load-module module-null-sink sink_name=speaker >/dev/null; pactl set-default-sink speaker'
 ghost=("$work/ghost" --model "$models/en-ru-uk.tzf" --voice "$models/silero_vad.onnx" --app ghost-test)

@@ -113,24 +113,51 @@ pub fn Portal.end(mut p: Portal, session: str) needs { std.sys.Net, std.sys.Poll
     }
 }
 
-/// Takes `key` for us, such as `F9`, and gives the session it is bound in. The first time the desktop asks the user, who
-/// may choose another key.
-pub fn Portal.bind(mut p: Portal, id: str, says: str, key: str, wait: u64) -> str
+/// A key that is ours until `session` ends.
+pub struct Bound {
+    pub session: str
+    /// The key in the desktop's words, such as "Press F9". It may be another than we asked for. Empty when it doesn't say.
+    pub trigger: str
+}
+
+/// Takes `key` for us, such as `F9`. The first time the desktop asks the user, who may choose another key. It doesn't
+/// notice when a shortcut of the user's own has that key already. Then we never hear of it.
+pub fn Portal.bind(mut p: Portal, id: str, says: str, key: str, wait: u64) -> Bound
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
     let session = p.session(SHORTCUTS)?
     let shortcut = dbus.structure([dbus.text(id), dbus.options([("description", dbus.text(says)), ("preferred_trigger", dbus.text(key))])])
     let bound = try p.request(SHORTCUTS, "BindShortcuts",
         [.Path(session.clone()), .Array(dbus.List { of: "(sa{sv})", items: [move shortcut] }), dbus.text("")], [], wait)
     let heard = try p.bus.listen("type='signal',sender='$PORTAL',interface='$SHORTCUTS',path='$PORTAL_PATH'")
-    if bound is .Err(e) {
-        p.end(session)
-        fail e.clone()
-    }
     if heard is .Err(e) {
         p.end(session)
         fail refusal(e)
     }
-    session
+    match bound {
+        .Ok(results) => Bound { session, trigger: trigger(results, id) },
+        .Err(e) => {
+            p.end(session)
+            fail e.clone()
+        },
+    }
+}
+
+/// What the desktop says about the key of the shortcut `id`.
+priv fn trigger(results: dbus.Value, id: str) -> str {
+    if results.at("shortcuts") is .Some(.Array(list)) {
+        for item in list.items {
+            if item is .Struct(pair) && pair.items.len() == 2 && pair.items[0] == dbus.text(id)
+                && pair.items[1].at("trigger_description") is .Some(.Str(words)) { return words.clone() }
+        }
+    }
+    ""
+}
+
+test "the desktop's words for the key" {
+    let one = dbus.structure([dbus.text("dictate"), dbus.options([("trigger_description", dbus.text("Press F9"))])])
+    let results = dbus.options([("shortcuts", .Array(dbus.List { of: "(sa{sv})", items: [move one] }))])
+    assert trigger(results, "dictate") == "Press F9"
+    assert trigger(results, "cancel") == "" && trigger(dbus.options([]), "dictate") == ""
 }
 
 /// Waits for the shortcut `id` of `session`: true for down, false for up, `.None` when the time is up.

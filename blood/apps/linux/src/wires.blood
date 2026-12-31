@@ -21,7 +21,8 @@ pub struct Wires {
     copied: std.sync.Channel<bool>
     /// Other sound: true for quiet, false for as it was.
     quiet: std.sync.Channel<bool>
-    shows: std.sync.Channel<News>
+    /// To the bubble.
+    news: std.sync.Channel<News>
 }
 
 pub fn Wires.new() -> Wires {
@@ -29,7 +30,7 @@ pub fn Wires.new() -> Wires {
         wanted: std.sync.Channel.unbounded(), escaped: std.sync.Shared.new_atomic<bool>(false), orders: std.sync.Channel.unbounded(),
         says: std.sync.Channel.unbounded(), loud: std.sync.Shared.new_atomic<u32>(0), sounds: std.sync.Channel.unbounded(),
         words: std.sync.Channel.unbounded(), copies: std.sync.Channel.unbounded(), copied: std.sync.Channel.unbounded(),
-        quiet: std.sync.Channel.unbounded(), shows: std.sync.Channel.unbounded() }
+        quiet: std.sync.Channel.unbounded(), news: std.sync.Channel.unbounded() }
 }
 
 /// Nothing more will be asked. Each task ends when it has done what it was asked before.
@@ -38,11 +39,11 @@ pub fn Wires.hang_up(w: Wires) {
     w.wanted.close()
     w.copies.close()
     w.quiet.close()
-    w.shows.close()
+    w.news.close()
 }
 
 pub fn Wires.release(move w: Wires) {
-    let Wires { presses, finger, wanted, escaped, orders, says, loud, sounds, words, copies, copied, quiet, shows } = move w
+    let Wires { presses, finger, wanted, escaped, orders, says, loud, sounds, words, copies, copied, quiet, news } = move w
     std.sync.Channel.release(move presses)
     std.sync.Shared.release_mutex(move finger)
     std.sync.Channel.release(move wanted)
@@ -55,5 +56,5 @@ pub fn Wires.release(move w: Wires) {
     std.sync.Channel.release(move copies)
     std.sync.Channel.release(move copied)
     std.sync.Channel.release(move quiet)
-    std.sync.Channel.release(move shows)
+    std.sync.Channel.release(move news)
 }

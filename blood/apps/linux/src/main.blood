@@ -13,6 +13,8 @@ pub struct Options {
     microphone: str,
     @cli.Command(help: "The name the desktop knows this program by: that of its .desktop file", default: "heka-ghost-desktop")
     app: str,
+    @cli.Command(help: "Say in a bubble when the key works, and which it is")
+    hello: bool,
 }
 
 /// Not there yet: nothing is kept.
@@ -30,7 +32,7 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
     defer Wires.release(move w)
     scope {
         let key = fork { watch_key(o.app, o.key, w)? }
-        let escape = fork { watch_escape("${o.app}.Cancel", w) }
+        let escape = fork { watch_escape("${o.app}.Cancel", o.hello, w) }
         let ear = fork { listen_to(o.microphone, w) }
         let reader = fork { read(m, v, w) }
         let quiet = fork { keep_quiet(w) }

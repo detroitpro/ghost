@@ -1,0 +1,7 @@
+/// The first try of Ghost's floating bubble: a green pill with a moving meter, drawn on `overlay`.
+Package {
+    name: "bubble"
+    entry: "bubble.main"
+    caps: [.Fs, .Net, .Env, .Clock, .Stdio]
+    deps: [Dep { name: "overlay", caps: [.Env, .Fs, .Net] }]
+}

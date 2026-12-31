@@ -1,0 +1,246 @@
+/// The part of the X11 protocol an overlay needs: requests as bytes, replies as values. Nothing here
+/// touches a socket, so all of it is tested without a display.
+namespace overlay.wire
+
+pub const COPY_FROM_PARENT: u32 = 0
+pub const ATOM_ATOM: u32 = 4
+pub const ATOM_CARDINAL: u32 = 6
+pub const TRUE_COLOR: u8 = 4
+/// Mouse events pass through a window whose shape of this kind is empty.
+pub const SHAPE_INPUT: u8 = 2
+
+/// A reply, event or error that ends before it should, or a server that says something unexpected.
+@derive(Eq, Show)
+pub struct Bad { pub what: str }
+
+/// What the server says about itself when a connection opens.
+@derive(Copy, Eq, Show)
+pub struct Setup {
+    pub id_base: u32
+    pub id_mask: u32
+    /// The longest request, in bytes.
+    pub max_request: u64
+    pub root: u32
+    pub width: u16
+    pub height: u16
+    /// A visual with an alpha channel, on which transparent windows are drawn. 0 when there is none.
+    pub argb_visual: u32
+}
+
+/// An error the server sent for one of our requests.
+@derive(Copy, Eq, Show)
+pub struct ServerError { pub code: u8, pub value: u32, pub major: u8, pub minor: u16 }
+
+priv fn pad(n: u64) -> u64 { (4 - n % 4) % 4 }
+
+priv fn push_padded(mut out: std.bytes.Bytes, data: [u8]) {
+    out.push_bytes(data)
+    for _ in 0..pad(data.len()) { out.push_byte(0) }
+}
+
+/// The first bytes on a new connection.
+pub fn hello(auth_name: str, auth_data: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(64)
+    out.push_byte('l')
+    out.push_byte(0)
+    out.push_u16_le(11)
+    out.push_u16_le(0)
+    out.push_u16_le(auth_name.len().to_u16())
+    out.push_u16_le(auth_data.len().to_u16())
+    out.push_u16_le(0)
+    push_padded(mut out, std.bytes.of_str(auth_name))
+    push_padded(mut out, auth_data)
+    out
+}
+
+/// How many bytes follow the first 8 of the server's answer to `hello`.
+pub fn hello_rest(head: [u8]) -> u64 fails { Bad } {
+    if head.len() < 8 { fail Bad { what: "short answer" } }
+    std.bytes.load_u16_le(head, 6).to_u64() * 4
+}
+
+/// Reads the server's answer to `hello`: `head` is its first 8 bytes, `body` the rest.
+pub fn setup(head: [u8], body: [u8]) -> Setup fails { Bad } {
+    if head.len() < 8 { fail Bad { what: "short answer" } }
+    if head[0] != 1 { fail Bad { what: "the X server refused the connection" } }
+    if body.len() < 32 { fail Bad { what: "short setup" } }
+    let vendor = std.bytes.load_u16_le(body, 16).to_u64()
+    let formats = body[21].to_u64()
+    if body[20] == 0 { fail Bad { what: "no screen" } }
+    let screen = 32 + vendor + pad(vendor) + formats * 8
+    if body.len() < screen + 40 { fail Bad { what: "short screen" } }
+    let argb: u32 = 0
+    let at = screen + 40
+    for _ in 0..body[screen + 39] {
+        if body.len() < at + 8 { fail Bad { what: "short depth" } }
+        let depth = body[at]
+        let visuals = std.bytes.load_u16_le(body, at + 2).to_u64()
+        at += 8
+        if body.len() < at + visuals * 24 { fail Bad { what: "short visual" } }
+        for v in 0..visuals {
+            let p = at + v * 24
+            if argb == 0 && depth == 32 && body[p + 4] == TRUE_COLOR { argb = std.bytes.load_u32_le(body, p) }
+        }
+        at += visuals * 24
+    }
+    Setup {
+        id_base: std.bytes.load_u32_le(body, 4), id_mask: std.bytes.load_u32_le(body, 8),
+        max_request: std.bytes.load_u16_le(body, 18).to_u64() * 4,
+        root: std.bytes.load_u32_le(body, screen),
+        width: std.bytes.load_u16_le(body, screen + 20), height: std.bytes.load_u16_le(body, screen + 22),
+        argb_visual: argb,
+    }
+}
+
+/// Starts a request: opcode, its one-byte detail, and its length in 4-byte units.
+priv fn begin(mut out: std.bytes.Bytes, op: u8, detail: u8, units: u64) {
+    out.push_byte(op)
+    out.push_byte(detail)
+    out.push_u16_le(units.to_u16())
+}
+
+pub fn intern_atom(mut out: std.bytes.Bytes, name: str) {
+    let n = name.len()
+    begin(mut out, 16, 0, 2 + (n + pad(n)) / 4)
+    out.push_u16_le(n.to_u16())
+    out.push_u16_le(0)
+    push_padded(mut out, std.bytes.of_str(name))
+}
+
+pub fn query_extension(mut out: std.bytes.Bytes, name: str) {
+    let n = name.len()
+    begin(mut out, 98, 0, 2 + (n + pad(n)) / 4)
+    out.push_u16_le(n.to_u16())
+    out.push_u16_le(0)
+    push_padded(mut out, std.bytes.of_str(name))
+}
+
+/// Any request with a small reply does for waiting until the server has read everything before it.
+pub fn get_input_focus(mut out: std.bytes.Bytes) { begin(mut out, 43, 0, 1) }
+
+pub fn create_colormap(mut out: std.bytes.Bytes, id: u32, root: u32, visual: u32) {
+    begin(mut out, 78, 0, 4)
+    out.push_u32_le(id)
+    out.push_u32_le(root)
+    out.push_u32_le(visual)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Place { pub x: i16, pub y: i16, pub width: u16, pub height: u16 }
+
+/// A transparent window the window manager leaves alone: no frame, no focus, on every workspace.
+pub fn create_overlay_window(mut out: std.bytes.Bytes, id: u32, root: u32, visual: u32, colormap: u32, at: Place) {
+    begin(mut out, 1, 32, 12)
+    out.push_u32_le(id)
+    out.push_u32_le(root)
+    push_place(mut out, at)
+    out.push_u16_le(0)
+    out.push_u16_le(1)
+    out.push_u32_le(visual)
+    // Background pixel, border pixel, override redirect, colormap. The values follow in this order.
+    out.push_u32_le(0x2 | 0x8 | 0x200 | 0x2000)
+    out.push_u32_le(0)
+    out.push_u32_le(0)
+    out.push_u32_le(1)
+    out.push_u32_le(colormap)
+}
+
+priv fn push_place(mut out: std.bytes.Bytes, at: Place) {
+    out.push_u16_le(at.x.to_u16())
+    out.push_u16_le(at.y.to_u16())
+    out.push_u16_le(at.width)
+    out.push_u16_le(at.height)
+}
+
+pub fn change_property_u32(mut out: std.bytes.Bytes, window: u32, property: u32, kind: u32, values: [u32]) {
+    begin(mut out, 18, 0, 6 + values.len())
+    out.push_u32_le(window)
+    out.push_u32_le(property)
+    out.push_u32_le(kind)
+    out.push_u32_le(32)
+    out.push_u32_le(values.len().to_u32())
+    for v in values { out.push_u32_le(v) }
+}
+
+pub fn change_property_text(mut out: std.bytes.Bytes, window: u32, property: u32, kind: u32, text: str) {
+    let n = text.len()
+    begin(mut out, 18, 0, 6 + (n + pad(n)) / 4)
+    out.push_u32_le(window)
+    out.push_u32_le(property)
+    out.push_u32_le(kind)
+    out.push_u32_le(8)
+    out.push_u32_le(n.to_u32())
+    push_padded(mut out, std.bytes.of_str(text))
+}
+
+pub fn map_window(mut out: std.bytes.Bytes, window: u32) {
+    begin(mut out, 8, 0, 2)
+    out.push_u32_le(window)
+}
+
+pub fn unmap_window(mut out: std.bytes.Bytes, window: u32) {
+    begin(mut out, 10, 0, 2)
+    out.push_u32_le(window)
+}
+
+/// Moves a window and puts it above the others.
+pub fn move_to_top(mut out: std.bytes.Bytes, window: u32, x: i16, y: i16) {
+    begin(mut out, 12, 0, 6)
+    out.push_u32_le(window)
+    out.push_u32_le(0x1 | 0x2 | 0x40)
+    out.push_u32_le(x.to_i32().to_u32())
+    out.push_u32_le(y.to_i32().to_u32())
+    out.push_u32_le(0)
+}
+
+pub fn create_gc(mut out: std.bytes.Bytes, id: u32, window: u32) {
+    begin(mut out, 55, 0, 4)
+    out.push_u32_le(id)
+    out.push_u32_le(window)
+    out.push_u32_le(0)
+}
+
+/// Draws whole rows of 32-bit pixels, starting at row `y`.
+pub fn put_rows(mut out: std.bytes.Bytes, window: u32, gc: u32, width: u16, y: u16, pixels: [u8]) {
+    begin(mut out, 72, 2, 6 + pixels.len() / 4)
+    out.push_u32_le(window)
+    out.push_u32_le(gc)
+    out.push_u16_le(width)
+    out.push_u16_le((pixels.len() / (width.to_u64() * 4)).to_u16())
+    out.push_u16_le(0)
+    out.push_u16_le(y)
+    out.push_byte(0)
+    out.push_byte(32)
+    out.push_u16_le(0)
+    out.push_bytes(pixels)
+}
+
+/// Sets where a window takes mouse events. With no rectangle, every click goes to what is below.
+pub fn set_input_shape(mut out: std.bytes.Bytes, shape_op: u8, window: u32, areas: [Place]) {
+    begin(mut out, shape_op, 1, 4 + areas.len() * 2)
+    out.push_byte(0)
+    out.push_byte(SHAPE_INPUT)
+    out.push_byte(0)
+    out.push_byte(0)
+    out.push_u32_le(window)
+    out.push_u32_le(0)
+    for a in areas { push_place(mut out, a) }
+}
+
+/// What a 32-byte packet from the server is. A reply says how many more bytes follow it.
+@derive(Copy, Eq, Show)
+pub enum Packet {
+    Error { error: ServerError }
+    Reply { more: u64 }
+    Event { code: u8 }
+}
+
+pub fn packet(p: [u8]) -> Packet fails { Bad } {
+    if p.len() < 32 { fail Bad { what: "short packet" } }
+    match p[0] {
+        0 => .Error(ServerError { code: p[1], value: std.bytes.load_u32_le(p, 4), major: p[10],
+            minor: std.bytes.load_u16_le(p, 8) }),
+        1 => .Reply(std.bytes.load_u32_le(p, 4).to_u64() * 4),
+        code => .Event(code & 0x7f),
+    }
+}

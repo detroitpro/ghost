@@ -39,6 +39,7 @@ jobs:
       rust_full: ${{ steps.filter.outputs.rust_full }}
       openapi: ${{ steps.filter.outputs.openapi }}
       packaging: ${{ steps.filter.outputs.packaging }}
+      blood: ${{ steps.filter.outputs.blood }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -116,6 +117,9 @@ jobs:
               - 'tools/release_manifest.py'
               - 'Cargo.toml'
               - 'package.json'
+            blood:
+              - 'blood/**'
+              - '.github/workflows/ci.yml'
 
   # Python repository tools under tools/ and scripts/: ruff over all Python files, plus
   # pytest over the tools' tests (version sync, licences, release manifest, and scripts/deploy.sh).
@@ -348,12 +352,38 @@ jobs:
             | tar -xO --wildcards '*/heka-ghost-desktop/ghost-build.json' \
             | tee /dev/stderr | grep -qF "\"commit\": \"$(git rev-parse HEAD)\""
 
+  # Ghost in Blood (blood/README.md). The runner has Clang, which Blood links with.
+  blood:
+    needs: changes
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && needs.changes.outputs.blood == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: install Blood (pinned)
+        run: |
+          set -euo pipefail
+          ver="0.0.28"
+          sha="6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${ver}/blood-${ver}-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
+          echo "${sha}  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood check
+        working-directory: blood
+      - run: blood test
+        working-directory: blood
+      - run: blood lint
+        working-directory: blood
+      - run: blood build --release bubble.main -o "$RUNNER_TEMP/bubble"
+        working-directory: blood
+
   # The one check main's ruleset requires, so adding or renaming a job above needs no
   # settings change. Succeeds when `changes` passed and every other job either passed or
   # was skipped by path/event filtering; fails on any failure or cancellation.
   ci-ok:
     if: always()
-    needs: [changes, python, typescript, rust, bundle]
+    needs: [changes, python, typescript, rust, bundle, blood]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

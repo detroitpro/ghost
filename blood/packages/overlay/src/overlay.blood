@@ -1,0 +1,198 @@
+/// A see-through window that floats above every other one, never takes the keyboard, and lets clicks
+/// through to what is below. For bubbles, captions and other marks on the screen.
+///
+/// It speaks X11 itself, over the socket, so it needs no C library. On GNOME it goes through XWayland:
+/// GNOME doesn't let an ordinary Wayland window choose its place or stay on top.
+namespace overlay
+
+/// Why there is no overlay.
+@derive(Eq, Show)
+pub enum Error {
+    /// `DISPLAY` is unset or names another computer.
+    NoDisplay
+    /// The server has no transparent windows, or can't let clicks through.
+    Missing { what: str }
+    /// The server refused something we asked for.
+    Refused { error: overlay.wire.ServerError }
+    Broken { what: str }
+}
+
+pub struct Options {
+    /// For people who look: the name shown by window tools.
+    pub title: str = "overlay"
+    pub width: u16
+    pub height: u16
+}
+
+/// One connection with one window on it. Close it with `close`.
+pub linear struct Overlay {
+    priv fd: std.os.Fd
+    priv tx: std.bytes.Bytes
+    priv rx: std.bytes.Bytes
+    priv setup: overlay.wire.Setup
+    priv shape_op: u8
+    priv window: u32
+    priv gc: u32
+    priv width: u16
+    priv height: u16
+}
+
+priv fn text_of(e: std.sys.IoError) -> str { "${e.kind} ${e.path}" }
+
+priv fn read_exact(fd: std.os.Fd, mut rx: std.bytes.Bytes, n: u64) needs { std.sys.Net } fails { Error } {
+    while rx.len() < n {
+        let got = std.sys.Net.recv_upto(fd, mut rx, n - rx.len()) catch { e => fail .Broken(text_of(e)) }
+        if got == 0 { fail .Broken("the X server closed the connection") }
+    }
+}
+
+priv fn bad(e: overlay.wire.Bad) -> Error { .Broken(e.what.clone()) }
+
+priv fn cookie(display: str) -> overlay.auth.Cookie needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("XAUTHORITY") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".Xauthority")
+    let file = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return overlay.auth.Cookie {} }
+    overlay.auth.find(file, display)
+}
+
+priv fn greet(fd: std.os.Fd, c: overlay.auth.Cookie) -> overlay.wire.Setup needs { std.sys.Net } fails { Error } {
+    let hello = overlay.wire.hello(c.name, c.data)
+    std.sys.Net.send(fd, hello.view_of()) catch { e => fail .Broken(text_of(e)) }
+    let head = std.bytes.Bytes.new()
+    read_exact(fd, mut head, 8)?
+    let rest = overlay.wire.hello_rest(head.view_of()) catch { e => fail bad(e) }
+    let body = std.bytes.Bytes.with_capacity(rest)
+    read_exact(fd, mut body, rest)?
+    overlay.wire.setup(head.view_of(), body.view_of()) catch { e => fail bad(e) }
+}
+
+/// Opens a hidden overlay. Draw on it, place it, then `show` it.
+pub fn Overlay.open(options: Options) -> Overlay
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Error } {
+    let .Some(display) = overlay.auth.local_display(std.sys.Env.var("DISPLAY") ?? "") else { fail .NoDisplay }
+    let c = cookie(display)
+    let path = "/tmp/.X11-unix/X$display"
+    let fd = std.sys.Unix.connect(path) catch { e => fail .Broken(text_of(e)) }
+    let setup = greet(fd, c) catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail e
+        },
+    }
+    if setup.argb_visual == 0 {
+        std.sys.Net.close_quiet(move fd)
+        fail .Missing("transparent windows")
+    }
+    let base = setup.id_base
+    let o = Overlay { fd: move fd, tx: std.bytes.Bytes.new(), rx: std.bytes.Bytes.new(), setup,
+        shape_op: 0, window: base, gc: base + 2, width: options.width, height: options.height }
+    o.prepare(options.title) catch {
+        e => {
+            Overlay.close(move o)
+            fail e
+        },
+    }
+    move o
+}
+
+priv fn Overlay.prepare(mut o: Overlay, title: str) needs { std.sys.Net } fails { Error } {
+    overlay.wire.query_extension(mut o.tx, "SHAPE")
+    let shape = o.reply()?
+    if shape[8] == 0 { fail .Missing("letting clicks through") }
+    o.shape_op = shape[9]
+    let colormap = o.setup.id_base + 1
+    overlay.wire.create_colormap(mut o.tx, colormap, o.setup.root, o.setup.argb_visual)
+    overlay.wire.create_overlay_window(mut o.tx, o.window, o.setup.root, o.setup.argb_visual, colormap,
+        overlay.wire.Place { x: 0, y: 0, width: o.width, height: o.height })
+    overlay.wire.create_gc(mut o.tx, o.gc, o.window)
+    overlay.wire.set_input_shape(mut o.tx, o.shape_op, o.window, [])
+    let name = o.atom("_NET_WM_NAME")?
+    let utf8 = o.atom("UTF8_STRING")?
+    overlay.wire.change_property_text(mut o.tx, o.window, name, utf8, title)
+    let kind = o.atom("_NET_WM_WINDOW_TYPE")?
+    let notification = o.atom("_NET_WM_WINDOW_TYPE_NOTIFICATION")?
+    overlay.wire.change_property_u32(mut o.tx, o.window, kind, overlay.wire.ATOM_ATOM, [notification])
+    o.sync()?
+}
+
+priv fn Overlay.atom(mut o: Overlay, name: str) -> u32 needs { std.sys.Net } fails { Error } {
+    overlay.wire.intern_atom(mut o.tx, name)
+    std.bytes.load_u32_le(o.reply()?, 8)
+}
+
+/// Sends what is waiting and returns the next reply. Events are dropped: we ask for none.
+priv fn Overlay.reply(mut o: Overlay) -> Vec<u8> needs { std.sys.Net } fails { Error } {
+    o.flush()?
+    loop {
+        o.rx.clear()
+        read_exact(o.fd, mut o.rx, 32)?
+        match (overlay.wire.packet(o.rx.view_of()) catch { e => fail bad(e) }) {
+            .Error(e) => fail .Refused(e),
+            .Event(_) => continue,
+            .Reply(more) => {
+                read_exact(o.fd, mut o.rx, 32 + more)?
+                return o.rx.view_of().to_vec()
+            },
+        }
+    }
+}
+
+priv fn Overlay.flush(mut o: Overlay) needs { std.sys.Net } fails { Error } {
+    if o.tx.is_empty() { return }
+    std.sys.Net.send(o.fd, o.tx.view_of()) catch { e => fail .Broken(text_of(e)) }
+    o.tx.clear()
+}
+
+/// Waits until the server has done everything asked so far, and fails if it refused any of it.
+pub fn Overlay.sync(mut o: Overlay) needs { std.sys.Net } fails { Error } {
+    overlay.wire.get_input_focus(mut o.tx)
+    let _ = o.reply()?
+}
+
+/// The size of the whole desktop, all screens together.
+pub fn Overlay.desktop(o: Overlay) -> (u16, u16) { (o.setup.width, o.setup.height) }
+
+/// Puts the top left corner at `x`, `y` on the desktop, above every other window.
+pub fn Overlay.place(mut o: Overlay, x: i16, y: i16) needs { std.sys.Net } fails { Error } {
+    overlay.wire.move_to_top(mut o.tx, o.window, x, y)
+    o.flush()?
+}
+
+pub fn Overlay.show(mut o: Overlay) needs { std.sys.Net } fails { Error } {
+    overlay.wire.map_window(mut o.tx, o.window)
+    o.flush()?
+}
+
+pub fn Overlay.hide(mut o: Overlay) needs { std.sys.Net } fails { Error } {
+    overlay.wire.unmap_window(mut o.tx, o.window)
+    o.flush()?
+}
+
+/// Draws the whole overlay. `pixels` holds 4 bytes for each pixel, row by row: blue, green, red and
+/// alpha, with the colours already multiplied by alpha.
+pub fn Overlay.draw(mut o: Overlay, pixels: [u8]) needs { std.sys.Net } fails { Error } {
+    let row = o.width.to_u64() * 4
+    if pixels.len() != row * o.height.to_u64() { fail .Broken("the picture is not the size of the overlay") }
+    let rows = std.num.max((o.setup.max_request - 24) / row, 1)
+    let y: u64 = 0
+    while y < o.height.to_u64() {
+        let end = std.num.min(y + rows, o.height.to_u64())
+        overlay.wire.put_rows(mut o.tx, o.window, o.gc, o.width, y.to_u16(), pixels[y * row..end * row])
+        y = end
+    }
+    o.flush()?
+}
+
+/// Takes clicks inside `areas` only. Everywhere else, and everywhere at the start, they go through.
+pub fn Overlay.take_clicks(mut o: Overlay, areas: [overlay.wire.Place]) needs { std.sys.Net } fails { Error } {
+    overlay.wire.set_input_shape(mut o.tx, o.shape_op, o.window, areas)
+    o.flush()?
+}
+
+/// The window's number, for window tools and tests.
+pub fn Overlay.id(o: Overlay) -> u32 { o.window }
+
+/// Closes the connection. The server removes the window with it.
+pub fn Overlay.close(move o: Overlay) needs { std.sys.Net } {
+    let Overlay { fd, tx: _, rx: _, setup: _, shape_op: _, window: _, gc: _, width: _, height: _ } = move o
+    std.sys.Net.close_quiet(move fd)
+}

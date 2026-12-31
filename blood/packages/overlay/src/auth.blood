@@ -1,0 +1,40 @@
+/// The file that lets a program talk to an X server: a list of cookies, one per display.
+namespace overlay.auth
+
+@derive(Eq, Show)
+pub struct Cookie { pub name: str = "", pub data: Vec<u8> = [] }
+
+priv const MAGIC: str = "MIT-MAGIC-COOKIE-1"
+
+/// The cookie for display number `display`, or an empty one: some servers let local users in without.
+pub fn find(file: [u8], display: str) -> Cookie {
+    let at: u64 = 0
+    while at + 2 <= file.len() {
+        at += 2
+        let parts: Vec<Vec<u8>> = []
+        for _ in 0..4 {
+            if at + 2 > file.len() { return Cookie {} }
+            let n = std.bytes.load_u16_be(file, at).to_u64()
+            at += 2
+            if at + n > file.len() { return Cookie {} }
+            parts.push(file[at..at + n].to_vec())
+            at += n
+        }
+        let number = std.bytes.to_str(parts[1]) ?? ""
+        let name = std.bytes.to_str(parts[2]) ?? ""
+        if name == MAGIC && (number.is_empty() || number == display) {
+            return Cookie { name, data: parts[3].clone() }
+        }
+    }
+    Cookie {}
+}
+
+/// `:0`, `:1.0` and `unix:0` name a display on this computer. Anything else is `.None`.
+pub fn local_display(name: str) -> Option<str> {
+    let rest = if name.starts_with("unix:") { name[5..name.len()].clone() }
+        else if name.starts_with(":") { name[1..name.len()].clone() }
+        else { return .None }
+    let number = rest.split(".")[0].clone()
+    if (std.num.parse_u64(number) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }) > 65535 { return .None }
+    .Some(number)
+}

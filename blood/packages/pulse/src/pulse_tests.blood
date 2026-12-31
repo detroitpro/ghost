@@ -1,0 +1,83 @@
+namespace pulse.tests
+
+/// One entry of a device list, as PipeWire sends it.
+priv fn entry(name: str, class: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    pulse.wire.put_u32(mut b, 51)
+    pulse.wire.put_text(mut b, name)
+    pulse.wire.put_text(mut b, "Desk microphone")
+    pulse.wire.put_spec(mut b, 2, 48000)
+    pulse.wire.put_map(mut b, [1, 2])
+    pulse.wire.put_u32(mut b, pulse.wire.NONE)
+    b.push_bytes([118, 2, 0, 1, 0, 0, 0, 1, 0, 0])
+    pulse.wire.put_bool(mut b, false)
+    pulse.wire.put_u32(mut b, pulse.wire.NONE)
+    pulse.wire.put_name(mut b, "")
+    b.push_byte('U')
+    b.push_u64_be(0)
+    pulse.wire.put_text(mut b, "PipeWire")
+    pulse.wire.put_u32(mut b, 7)
+    pulse.wire.put_facts(mut b, [("device.class", class.clone()), ("other", "x"), ("device.form_factor", "webcam")])
+    b.push_byte('U')
+    b.push_u64_be(0)
+    b.push_byte('V')
+    b.push_u32_be(65536)
+    for n in [0u32, 65537, 4] { pulse.wire.put_u32(mut b, n) }
+    b
+}
+
+test "a list of devices is read to its end" {
+    let list = entry("mic", "sound")
+    list.push_bytes(entry("out.monitor", "monitor").view_of())
+    let r = pulse.wire.Reader {}
+    let first = r.device(list.view_of())?
+    assert first == pulse.wire.Device { name: "mic", title: "Desk microphone", channels: 2, rate: 48000, map: [1, 2],
+        muted: false, monitor: false, form: "webcam" }
+    assert r.device(list.view_of())?.monitor
+    assert r.at == list.len()
+}
+
+test "a device cut off anywhere is refused" {
+    let one = entry("mic", "sound")
+    for n in 0..one.len() {
+        let r = pulse.wire.Reader {}
+        assert (try r.device(one.view_of()[0..n])).is_err()
+    }
+}
+
+test "a device with any byte changed is refused or read, never past its end" {
+    let bytes = entry("mic", "sound").view_of().to_vec()
+    for i in 0..bytes.len() {
+        let old = bytes[i]
+        for v in [0u8, 255, 'N', 't', old ^ 1] {
+            bytes[i] = v
+            let r = pulse.wire.Reader {}
+            let _ = try r.device(bytes)
+            assert r.at <= bytes.len()
+        }
+        bytes[i] = old
+    }
+}
+
+test "a packet says how long it is and that it is a message" {
+    let body = std.bytes.Bytes.new()
+    pulse.wire.put_u32(mut body, 9)
+    let p = pulse.wire.packet(body)
+    assert pulse.wire.head(p.view_of())? == pulse.wire.Head { length: 5, channel: pulse.wire.CONTROL }
+    assert p.len() == 25
+}
+
+test "a packet that is too large is refused" {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x7fffffff)
+    for _ in 0..4 { b.push_u32_be(0) }
+    assert (try pulse.wire.head(b.view_of())).is_err()
+}
+
+test "one channel is taken alone" {
+    let out: Vec<i16> = []
+    pulse.pick([1, 0, 9, 0, 2, 0, 8, 0, 255, 255, 7, 0], 2, 0, mut out)
+    assert out == [1, 2, -1]
+    pulse.pick([1, 0, 9, 0, 2, 0, 8, 0, 255, 255, 7, 0], 2, 1, mut out)
+    assert out == [9, 8, 7]
+}

@@ -1,0 +1,7 @@
+/// Listens to a microphone and says what it hears in numbers, never what was said.
+Package {
+    name: "mic_try"
+    entry: "mic_try.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Stdio]
+    deps: [Dep { name: "pulse", caps: [.Clock, .Env, .Fs, .Net] }]
+}

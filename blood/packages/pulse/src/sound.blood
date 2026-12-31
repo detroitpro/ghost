@@ -1,0 +1,318 @@
+/// The sound of this computer: which microphones there are, listening to one, and muting the speakers.
+///
+/// It speaks PulseAudio's protocol over the socket. PipeWire and PulseAudio both answer to it.
+namespace pulse
+
+@derive(Eq, Show)
+pub enum Error {
+    /// No sound server is running.
+    NoServer
+    /// The server said no. The number is PulseAudio's: 5 means there is no such device.
+    Refused { code: u32 }
+    /// The microphone went away while we listened.
+    Gone
+    TimedOut
+    Broken { what: str }
+}
+
+pub struct Listen {
+    /// The microphone's name, or empty for the one chosen in the desktop's settings.
+    pub from: str = ""
+    /// Take this channel alone, counted from 0. Without it all channels are mixed into one. A microphone
+    /// array has its cleaned sound on one channel and a raw one beside it, which must not be mixed in.
+    pub channel: Option<u8> = .None
+    pub rate: u32 = 16000
+    /// How much sound comes at a time.
+    pub frame_ms: u32 = 20
+}
+
+/// What the desktop's settings say.
+@derive(Eq, Show)
+pub struct Defaults { pub speaker: str, pub microphone: str }
+
+@derive(Copy)
+priv struct Recording {
+    priv stream: u32
+    priv channels: u64
+    priv take: u64
+    priv samples: u64
+}
+
+/// One connection, which can listen to one microphone at a time. Close it with `close`.
+pub linear struct Sound {
+    priv fd: std.os.Fd
+    priv poller: std.sys.Poller
+    priv events: Vec<std.sys.PollEvent>
+    /// What came in and isn't used yet.
+    priv rx: std.bytes.Bytes
+    /// Sound nobody has taken yet.
+    priv heard: std.bytes.Bytes
+    priv number: u32
+    priv recording: Option<Recording>
+}
+
+priv const SECOND: u64 = 1_000_000_000
+/// Sound older than this is dropped when nobody reads it.
+priv const MAX_HEARD_SECONDS: u64 = 30
+
+priv fn broken(e: std.sys.IoError) -> Error { .Broken("${e.kind} ${e.path}") }
+
+priv fn bad(e: pulse.wire.Bad) -> Error { .Broken(e.what.clone()) }
+
+priv fn server_path() -> str needs { std.sys.Env } {
+    let named = std.sys.Env.var("PULSE_SERVER") ?? ""
+    if named.starts_with("unix:") { return named[5..named.len()].clone() }
+    std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/", "pulse/native")
+}
+
+/// The secret PulseAudio wants to see. PipeWire takes anyone of the same user, so a missing one is fine.
+priv fn cookie() -> Vec<u8> needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("PULSE_COOKIE")
+        ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".config/pulse/cookie")
+    let file = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+    if file.len() == pulse.wire.COOKIE { file } else { Vec.zeroed_u8(pulse.wire.COOKIE) }
+}
+
+/// Connects to the sound server. `name` is what sound settings show while we listen.
+pub fn Sound.open(name: str) -> Sound
+    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let secret = cookie()
+    let fd = std.sys.Unix.connect(server_path()) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail .NoServer,
+        e => fail broken(e),
+    }
+    let poller = std.sys.Poll.open() catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail broken(e)
+        },
+    }
+    let s = Sound { fd: move fd, poller: move poller, events: [], rx: std.bytes.Bytes.new(),
+        heard: std.bytes.Bytes.new(), number: 0, recording: .None }
+    s.sign_in(secret, name) catch {
+        e => {
+            let _ = Sound.close(move s)
+            fail e
+        },
+    }
+    move s
+}
+
+priv fn Sound.sign_in(mut s: Sound, secret: [u8], name: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    std.sys.Poll.register_fd(mut s.poller, s.fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { e => fail broken(e) }
+    let auth = std.bytes.Bytes.new()
+    pulse.wire.put_u32(mut auth, pulse.wire.VERSION)
+    pulse.wire.put_blob(mut auth, secret)
+    let _ = s.ask(pulse.wire.AUTH, auth)?
+    let who = std.bytes.Bytes.new()
+    pulse.wire.put_facts(mut who, [("application.name", name.clone())])
+    let _ = s.ask(pulse.wire.SET_CLIENT_NAME, who)?
+}
+
+/// Sends a request and waits for its answer, 5 seconds at most. What follows the answer's own head.
+priv fn Sound.ask(mut s: Sound, command: u32, args: std.bytes.Bytes) -> Vec<u8>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    s.number += 1
+    let number = s.number
+    let body = std.bytes.Bytes.with_capacity(args.len() + 10)
+    pulse.wire.put_u32(mut body, command)
+    pulse.wire.put_u32(mut body, number)
+    body.push_bytes(args.view_of())
+    std.sys.Net.send(s.fd, pulse.wire.packet(body).view_of()) catch { e => fail broken(e) }
+    let end = std.sys.Clock.now() + 5 * SECOND
+    loop {
+        let .Some(m) = s.message(end)? else { fail .TimedOut }
+        let r = pulse.wire.Reader {}
+        let what = r.u32(m) catch { e => fail bad(e) }
+        let whose = r.u32(m) catch { e => fail bad(e) }
+        if what == pulse.wire.RECORD_STREAM_KILLED { s.recording = .None }
+        if whose != number { continue }
+        if what == pulse.wire.ERROR { fail .Refused(r.u32(m) catch { e => fail bad(e) }) }
+        if what == pulse.wire.REPLY { return m[r.at..m.len()].to_vec() }
+    }
+}
+
+/// Takes one packet off the socket if a whole one is there: a message, or sound, which goes to `heard`.
+priv fn Sound.unpack(mut s: Sound) -> Option<Option<Vec<u8>>> fails { Error } {
+    if s.rx.len() < pulse.wire.HEAD { return .None }
+    let h = pulse.wire.head(s.rx.view_of()) catch { e => fail bad(e) }
+    let end = pulse.wire.HEAD + h.length
+    if s.rx.len() < end { return .None }
+    let message: Option<Vec<u8>> = .None
+    if h.channel == pulse.wire.CONTROL {
+        message = .Some(s.rx.view_of()[pulse.wire.HEAD..end].to_vec())
+    } else if s.recording is .Some(rec) && rec.stream == h.channel {
+        let limit = rec.samples * rec.channels * 2 * 50 * MAX_HEARD_SECONDS
+        if s.heard.len() + h.length <= limit { s.heard.push_bytes(s.rx.view_of()[pulse.wire.HEAD..end]) }
+    }
+    s.rx.consume(end)
+    .Some(move message)
+}
+
+/// Waits for bytes until `end`. False when the time is up.
+priv fn Sound.more(mut s: Sound, end: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= end { return false }
+        let n = std.sys.Poll.wait(mut s.poller, mut s.events, .Some(end - now)) catch { e => fail broken(e) }
+        if n > 0 { break }
+    }
+    let got = std.sys.Net.recv_upto(s.fd, mut s.rx, 65536) catch { e => fail broken(e) }
+    if got == 0 { fail .Broken("the sound server closed the connection") }
+    true
+}
+
+priv fn Sound.message(mut s: Sound, end: u64) -> Option<Vec<u8>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    loop {
+        while s.unpack()? is .Some(m) { if m is .Some(message) { return .Some(message.clone()) } }
+        if !s.more(end)? { return .None }
+    }
+}
+
+pub fn Sound.defaults(mut s: Sound) -> Defaults needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let m = s.ask(pulse.wire.GET_SERVER_INFO, std.bytes.Bytes.new())?
+    read_defaults(m) catch { e => fail bad(e) }
+}
+
+priv fn read_defaults(m: [u8]) -> Defaults fails { pulse.wire.Bad } {
+    let r = pulse.wire.Reader {}
+    for _ in 0..4 { let _ = r.text(m)? }
+    let _ = r.spec(m)?
+    Defaults { speaker: r.text(m)?, microphone: r.text(m)? }
+}
+
+priv fn read_devices(m: [u8]) -> Vec<pulse.wire.Device> fails { pulse.wire.Bad } {
+    let r = pulse.wire.Reader {}
+    let out: Vec<pulse.wire.Device> = []
+    while r.at < m.len() { out.push(r.device(m)?) }
+    out
+}
+
+/// Every microphone. What speakers play is left out, unless `monitors` asks for it.
+pub fn Sound.microphones(mut s: Sound, monitors: bool) -> Vec<pulse.wire.Device>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let m = s.ask(pulse.wire.GET_SOURCE_INFO_LIST, std.bytes.Bytes.new())?
+    let all = read_devices(m) catch { e => fail bad(e) }
+    all.filter { d => monitors || !d.monitor }
+}
+
+/// One microphone by name, or the one from the desktop's settings when `name` is empty.
+pub fn Sound.microphone(mut s: Sound, name: str) -> pulse.wire.Device
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    s.device(pulse.wire.GET_SOURCE_INFO, if name.is_empty() { "@DEFAULT_SOURCE@" } else { name })?
+}
+
+/// One speaker by name, or the one from the desktop's settings when `name` is empty.
+pub fn Sound.speaker(mut s: Sound, name: str) -> pulse.wire.Device
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    s.device(pulse.wire.GET_SINK_INFO, if name.is_empty() { "@DEFAULT_SINK@" } else { name })?
+}
+
+priv fn Sound.device(mut s: Sound, command: u32, name: str) -> pulse.wire.Device
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let args = std.bytes.Bytes.new()
+    pulse.wire.put_u32(mut args, pulse.wire.NONE)
+    pulse.wire.put_text(mut args, name)
+    let m = s.ask(command, args)?
+    let r = pulse.wire.Reader {}
+    r.device(m) catch { e => fail bad(e) }
+}
+
+/// Mutes a speaker, or gives it its sound back.
+pub fn Sound.mute(mut s: Sound, speaker: str, muted: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let args = std.bytes.Bytes.new()
+    pulse.wire.put_u32(mut args, pulse.wire.NONE)
+    pulse.wire.put_text(mut args, if speaker.is_empty() { "@DEFAULT_SINK@" } else { speaker })
+    pulse.wire.put_bool(mut args, muted)
+    let _ = s.ask(pulse.wire.SET_SINK_MUTE, args)?
+}
+
+/// Opens the microphone. `hear` then gives its sound, one frame at a time. Fails with `Refused` when there is
+/// no microphone of that name.
+pub fn Sound.listen(mut s: Sound, what: Listen) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    if s.recording.is_some() { s.stop()? }
+    let channels: u8 = 1
+    let map: Vec<u8> = [0]
+    let take: u64 = 0
+    // PipeWire gives the default microphone when the one named isn't there. Ask first, so that we never
+    // listen to another one than we were told to.
+    if !what.from.is_empty() || what.channel.is_some() {
+        let d = s.microphone(what.from)?
+        if what.channel is .Some(c) {
+            if c >= d.channels { fail .Broken("${d.title} has no channel $c") }
+            channels = d.channels
+            map = d.map.clone()
+            take = c.to_u64()
+        }
+    }
+    let samples = (what.rate * what.frame_ms / 1000).to_u64()
+    let bytes = (samples * channels.to_u64() * 2).to_u32()
+    let a = std.bytes.Bytes.new()
+    pulse.wire.put_spec(mut a, channels, what.rate)
+    pulse.wire.put_map(mut a, map)
+    pulse.wire.put_u32(mut a, pulse.wire.NONE)
+    pulse.wire.put_name(mut a, what.from)
+    pulse.wire.put_u32(mut a, pulse.wire.NONE)
+    pulse.wire.put_bool(mut a, false)
+    pulse.wire.put_u32(mut a, bytes)
+    // Seven switches. The second keeps channels as they are, which taking one alone needs.
+    pulse.wire.put_bool(mut a, false)
+    pulse.wire.put_bool(mut a, what.channel.is_some())
+    for _ in 0..5 { pulse.wire.put_bool(mut a, false) }
+    // Not only its loudness; and with as little delay as the frame size allows.
+    pulse.wire.put_bool(mut a, false)
+    pulse.wire.put_bool(mut a, true)
+    pulse.wire.put_facts(mut a, [("media.name", "Dictation"), ("media.role", "phone")])
+    pulse.wire.put_u32(mut a, pulse.wire.NONE)
+    for _ in 0..3 { pulse.wire.put_bool(mut a, false) }
+    let m = s.ask(pulse.wire.CREATE_RECORD_STREAM, a)?
+    let r = pulse.wire.Reader {}
+    let stream = r.u32(m) catch { e => fail bad(e) }
+    s.recording = .Some(Recording { stream, channels: channels.to_u64(), take, samples })
+}
+
+/// The next frame of sound, put in `out`. False when none came within `timeout_ns`.
+pub fn Sound.hear(mut s: Sound, mut out: Vec<i16>, timeout_ns: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let end = std.sys.Clock.now() + timeout_ns
+    loop {
+        let .Some(rec) = s.recording else { fail .Gone }
+        let need = rec.samples * rec.channels * 2
+        if s.heard.len() >= need {
+            pick(s.heard.view_of()[0..need], rec.channels, rec.take, mut out)
+            s.heard.consume(need)
+            return true
+        }
+        while s.unpack()? is .Some(m) {
+            if m is .Some(message) {
+                let r = pulse.wire.Reader {}
+                if (r.u32(message) catch { e => fail bad(e) }) == pulse.wire.RECORD_STREAM_KILLED { fail .Gone }
+            }
+        }
+        if s.heard.len() < need && !s.more(end)? { return false }
+    }
+}
+
+/// One channel out of sound where the channels take turns.
+pub fn pick(sound: [u8], channels: u64, take: u64, mut out: Vec<i16>) {
+    out.clear()
+    for i in 0..sound.len() / (channels * 2) { out.push(std.bytes.load_u16_le(sound, (i * channels + take) * 2).to_i16()) }
+}
+
+/// Closes the microphone and drops what was heard but not taken.
+pub fn Sound.stop(mut s: Sound) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let .Some(rec) = s.recording else { return }
+    let args = std.bytes.Bytes.new()
+    pulse.wire.put_u32(mut args, rec.stream)
+    s.recording = .None
+    s.heard.clear()
+    let _ = s.ask(pulse.wire.DELETE_RECORD_STREAM, args)?
+}
+
+/// Closes the connection, and the microphone with it. False when the system couldn't take everything back.
+pub fn Sound.close(move s: Sound) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let Sound { fd, poller, events: _, rx: _, heard: _, number: _, recording: _ } = move s
+    let closed = (try std.sys.Poll.close(mut poller)).is_ok()
+    std.sys.Net.close_quiet(move fd)
+    closed
+}

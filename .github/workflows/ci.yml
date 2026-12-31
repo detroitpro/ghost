@@ -382,6 +382,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends dbus python3-gi
           blood/apps/dbus_try/test.sh
+      - name: sound, on a made-up card
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-pulse wireplumber pulseaudio-utils
+          blood/apps/mic_try/test.sh
 
   # The one check main's ruleset requires, so adding or renaming a job above needs no
   # settings change. Succeeds when `changes` passed and every other job either passed or

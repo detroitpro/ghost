@@ -74,6 +74,9 @@ dictation on:
 }
 ```
 
+Someone who had the Rust version finds their dictionary, snippets and history setting there after the first start, and their history
+in `ghost history`.
+
 Dictations are kept for 7 days, as text, never as sound, and never from a password field. `ghost history plan` finds those
 with "plan" in them, `ghost history --clear` forgets all, and `"history_days": 0` keeps none. What is let go leaves no trace
 in the file.

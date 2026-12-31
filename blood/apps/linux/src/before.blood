@@ -1,0 +1,70 @@
+/// What someone told the Rust version of Ghost still counts: their dictionary, their snippets, and what they wanted kept.
+/// Read once, when this version starts for the first time.
+namespace linux
+
+@derive(std.Json)
+priv struct OldSnippet { trigger: str, expansion: str, enabled: bool = true }
+
+@derive(std.Json)
+priv struct OldTaste {
+    /// 0 was: write it down as it was said. The rest was for Tidy.
+    tidy_level: Option<u32> = .None
+    /// `off`, `days7`, `days30` or `forever`
+    history_retention: str = "days7"
+    dictionary: Vec<ghost.Term> = []
+    snippets: Vec<OldSnippet> = []
+}
+
+@derive(std.Json)
+priv struct OldSaid { created_at: str, app_id: Option<str> = .None, text: str }
+
+priv fn as_taste(old: str) -> ghost.Taste fails { std.json.Bad } {
+    let o = std.json.decode<OldTaste>(old)?
+    let days: u32 = match o.history_retention {
+        "off" => 0,
+        "days30" => 30,
+        "forever" => 36_500,
+        _ => 7,
+    }
+    ghost.Taste { keep_fillers: o.tidy_level == .Some(0), dictionary: o.dictionary.clone(),
+        snippets: [ghost.Snippet { say: s.trigger.clone(), write: s.expansion.clone(), enabled: s.enabled } for s in o.snippets], history_days: days }
+}
+
+/// Moves over what the Rust version left, and does nothing when there is nothing or it was done before.
+pub fn move_over() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let data = std.path.join(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".local/share"), "ghost")
+    try {
+        let (old, new) = (std.path.join(data, "dictation.json"), taste_file())
+        if std.sys.Fs.exists(old)? && !std.sys.Fs.exists(new)? {
+            let ours = "${std.json.encode_pretty(as_taste(std.sys.Fs.read_text(old)?)?)}\n"
+            std.sys.Fs.make_dir_all(std.path.parent(new) ?? "/")?
+            // For this user alone: a snippet can be an address or worse.
+            std.sys.Fs.write(new, std.bytes.of_str(ours))?
+            std.sys.Stdio.eprintln("your dictionary, snippets and history setting are in $new now")
+        }
+        let said = std.path.join(data, "dictation-history.json")
+        let days = taste().history_days
+        if days == 0 || !std.sys.Fs.exists(said)? { return }
+        let all = std.json.decode<Vec<OldSaid>>(std.sys.Fs.read_text(said)?)?
+        // All or nothing, or some would come along again at every start.
+        let when = [std.time.parse_rfc3339(s.created_at)?.ns / 1_000_000_000 for s in all]
+        for i in 0..all.len() { history.keep(folder(), all[i].text, all[i].app_id.clone() ?? "", when[i], days)? }
+        // Nobody would ever let go of the old ones there.
+        std.sys.Fs.remove(said)?
+    } catch {
+        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("not everything of the old Ghost came along: $path: $kind"),
+        history.Error.Broken { what } => std.sys.Stdio.eprintln("not everything of the old Ghost came along: $what"),
+        std.json.Bad { .. } | std.Malformed { .. } => std.sys.Stdio.eprintln("not everything of the old Ghost came along: a file has a mistake in it"),
+    }
+}
+
+test "the old settings mean the same as before" {
+    let old = "{\"on\":true,\"tidy\":true,\"tidy_level\":null,\"escape\":true,\"history_retention\":\"off\",\"dictionary\":[{\"term\":\"Blood\",\"sounds_like\":[\"bloot\"]},{\"term\":\"GNOME\"}],\"snippets\":[{\"id\":\"1\",\"trigger\":\"my email\",\"expansion\":\"me@example.com\\nMe\",\"enabled\":false}],\"styles\":{\"enabled\":true,\"overrides\":[]}}"
+    assert as_taste(old)? == ghost.Taste { history_days: 0, dictionary: [ghost.Term { term: "Blood", sounds_like: ["bloot"] }, ghost.Term { term: "GNOME" }],
+        snippets: [ghost.Snippet { say: "my email", write: "me@example.com\nMe", enabled: false }] }
+    assert as_taste("{}")? == ghost.Taste {}
+    assert as_taste("{\"tidy_level\":0,\"history_retention\":\"forever\"}")? == ghost.Taste { keep_fillers: true, history_days: 36_500 }
+    assert as_taste("{\"tidy_level\":40,\"history_retention\":\"days30\"}")? == ghost.Taste { history_days: 30 }
+    // It is written the way it is read.
+    assert std.json.decode<ghost.Taste>(std.json.encode_pretty(as_taste(old)?))? == as_taste(old)?
+}

@@ -1,133 +1,68 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-dark.png">
-    <img src="docs/brand/lockup-light.png" alt="Ghost" height="56">
-  </picture>
-</h1>
-
-[![ci](https://github.com/detroitpro/ghost/actions/workflows/ci.yml/badge.svg)](https://github.com/detroitpro/ghost/actions/workflows/ci.yml)
-
-**Ghost is a fast, 100% local dictation companion for Linux**. Hold or tap one key in any
-application, speak naturally, and Ghost transcribes locally on your machine and inserts the
-text directly at your cursor. Linux only, open source, MIT.
+<p align="center"><img src="blood/packages/look/icon.svg" alt="" width="96"></p>
+<h1 align="center">Ghost</h1>
+<p align="center">Hold a key, talk, and the words are at your cursor. In any app, on Linux.<br>
+Free, open source, and written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
 
 <p align="center">
-  <img src="docs/screenshots/dictation-bubble.webp" alt="Ghost's floating click-through dictation bubble beside a text field">
+  <img src="docs/screenshots/bubble.png" width="600" alt="Ghost's bubble below a text field shows the words as they are read">
 </p>
 
-## Highlights
-
-- **100% local speech recognition**: PipeWire capture (`ghost-audio`), Silero VAD, and
-  Parakeet TDT 0.6B v3 via ONNX Runtime (`ghost-infer`). Your microphone stays closed at rest
-  and audio never leaves your computer.
-- **Direct insertion at your cursor**: Instant UTF-8 insertion via the optional GNOME Shell
-  helper (`apps/desktop/gnome-shell/`), Wayland keyboard typing via XDG RemoteDesktop portal,
-  and automatic clipboard fallback (`wl-copy` / `xclip` / `xsel`) when an app cannot be typed
-  into.
-- **Zero-latency voice snippets & personal dictionary**: Expand spoken triggers into single-
-  or multi-line text deterministically, and keep up to 200 custom words and spellings.
-- **Optional post-pass Tidy & Per-App Styles**: Clean fillers, fix punctuation, and adapt tone
-  automatically per app bucket (Code, Chat, Writing) via Claude Code or OpenRouter — or keep
-  Tidy completely off for 100% offline dictation.
-- **Searchable text-only History**: Browse, search, copy, or re-tidy past dictations (stored
-  as `0600` JSON with configurable retention: Off, 7 days, 30 days, Forever; audio is never
-  saved).
-- **Floating dictation bubble & quiet companion**: Click-through floating bubble anchored near
-  your caret (green listening → violet writing → cyan done, live mic meter, active style pill,
-  `Esc` to cancel), a 3-tab Flow Companion (`History`, `Words & Snippets`, `Settings`) with
-  3-step Interactive Sandbox Onboarding, and a plain-text system tray.
-- **Protected-field safety**: Password and PIN fields (detected via AT-SPI2 `PASSWORD_TEXT`
-  and GNOME Shell Clutter/IBus guards) are strictly refused — never typed into, copied, or
-  recorded.
-
-## Architecture
-
-```text
-  global hotkey (XDG GlobalShortcuts) or `ghostd dictate toggle`
-          │
-          ▼
-  ┌───────────────────────── ghostd (Rust) ─────────────────────────┐
-  │  Capture     PipeWire mic + output mute + MPRIS media pause     │
-  │  Transcribe  Silero VAD pause cuts + Parakeet TDT 0.6B v3 (ORT) │
-  │  Refine      Deterministic cleanup -> optional Tidy -> snippets │
-  │  Deliver     GNOME Shell CommitText -> RemoteDesktop -> clip    │
-  │  History     0600 text-only JSON store (when retention != off)  │
-  └───────────────────────────────┬─────────────────────────────────┘
-                                  │ local Unix socket ($XDG_RUNTIME_DIR/ghost/api.sock)
-                                  ▼
-  ┌────────────────── heka-ghost-desktop (Tauri + React) ───────────┐
-  │  System tray (Start/Finish, Cancel, Copy last, Bubble, Login)   │
-  │  Click-through floating dictation bubble                        │
-  │  Companion window (History, Words & Snippets, Settings, Setup)  │
-  └─────────────────────────────────────────────────────────────────┘
-```
-
-## Quick Start
-
-### Install a Release
-
-Ghost ships as a `.deb` (Ubuntu 24.04 / 26.04, Debian 13) and an x86-64 AppImage. Download
-the latest release from [GitHub Releases](https://github.com/detroitpro/ghost/releases/latest), or
-let your coding agent follow [docs/agent-setup.md](docs/agent-setup.md).
-
-For instant native UTF-8 cursor insertion and exact caret anchoring on Wayland (GNOME 48–50),
-install the optional GNOME Shell helper from a checkout:
-
-```bash
-apps/desktop/gnome-shell/install.sh
-# log out and back in on Wayland, then:
-gnome-extensions enable ghost-desktop@heka.dev
-```
-
-### Develop from Source
-
-```bash
-make prereqs   # check system packages, Rust, Node, pnpm, and uv
-make setup     # build ghostd, fetch ONNX Runtime + Silero + Parakeet, install JS deps
-make dev       # run ghostd and the desktop app; Ctrl+C stops both
-make dictate   # toggle dictation on the running daemon
-```
-
-Run `make ci` before pushing to run formatting, clippy, cargo-deny, nextest, OpenAPI/TS
-client checks, vitest, frontend build, and Python tools tests.
-
-## Documentation
-
-| Document | Topic |
+| | |
 |---|---|
-| [docs/dictation.md](docs/dictation.md) | Using dictation, hotkeys, GNOME Shell helper, Tidy, snippets, and privacy |
-| [docs/architecture.md](docs/architecture.md) | Crate layout, daemon lifecycle, delivery pipeline, and Tauri shell |
-| [docs/agent-setup.md](docs/agent-setup.md) | Step-by-step installation guide for coding agents |
-| [docs/releasing.md](docs/releasing.md) | Versioning, bundles, updates, and cutting releases |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Reporting issues, local development, and pull request workflow |
-| [GLOSSARY.md](GLOSSARY.md) | Terminology used across the app and codebase |
-| [CLAUDE.md](CLAUDE.md) | Agent operating manual and privacy/safety invariants |
+| **0.3 GB** of memory | with the speech model loaded. The version before this one, in Rust, took 2.9 GB |
+| **47 MB** on the disk | speech model and all |
+| **0%** of the processor | while you don't talk. The microphone is closed until you press the key |
+| **Nothing** you say leaves the computer | the speech model runs on it. No account, no telemetry |
 
-## Uninstall
+How we measured: [docs/numbers.md](docs/numbers.md).
 
-Run `ghostd uninstall` (`--dry-run` previews everything by category; your data and passwords
-default to No) or use **Settings › Privacy & App › Uninstall Ghost**.
+## Get it
 
-**Already removed the package?** Quit Ghost, then delete whichever paths you want gone:
+From the [latest release](https://github.com/detroitpro/ghost/releases/latest). One file has everything in it.
 
-- Running: `~/.config/autostart/heka-ghost-desktop.desktop`,
-  `~/.local/share/gnome-shell/extensions/ghost-desktop@heka.dev`, and (from a checkout)
-  `~/.config/systemd/user/ghostd.service`.
-- Desktop shortcuts & CLI: `~/.local/bin/ghostd` (AppImage installs),
-  `~/.local/share/applications/heka-ghost-desktop.Cancel.desktop`.
-- Speech models: `~/.cache/ghost`.
-- App storage: `~/.local/share/dev.heka.ghost`, `~/.cache/dev.heka.ghost`,
-  `~/.config/dev.heka.ghost`, `~/.local/share/heka-ghost-desktop`,
-  `~/.cache/heka-ghost-desktop`, `~/.local/state/ghost`, `$XDG_RUNTIME_DIR/ghost`.
-- Your data: `~/.config/ghost`, `~/.local/share/ghost/dictation.json`,
-  `~/.local/share/ghost/dictation-history.json`, `~/.local/share/ghost/debug-audio.log`,
-  and the rest of `~/.local/share/ghost`.
-- Your passwords: `~/.local/share/ghost/passwords.vault`,
-  `~/.local/share/ghost/passwords.vault.lock`, and the keyring entry
-  (`secret-tool clear application ghost ghost passwords-vault-key`).
+- **Ubuntu 26.04 and Debian 13** (24.04 with KDE): the `.deb`. `sudo apt install ./heka-ghost-desktop_*.deb`
+- **Arch, Fedora, openSUSE and others:** the `.AppImage`. Make it executable and start it. It puts itself in the menu.
 
-Logs live in your user journal: `journalctl --user -t ghostd`.
+It needs an x86-64 computer, glibc 2.38 or newer, and a desktop that gives programs shortcuts: GNOME 48 or newer, or KDE
+Plasma. **Ubuntu 24.04 comes with GNOME 46, which can't do that.** So far only GNOME is really tried. The first time, the desktop asks for the key (F9, or another) and whether Ghost may type for you.
 
-## License
+On GNOME, Ghost writes faster and in more apps with its helper: `gnome-extensions enable ghost-desktop@heka.dev`, then
+log out and in.
 
-[MIT](LICENSE).
+Ghost looks for a new version once a day and asks before it takes one.
+
+## Use it
+
+- **Hold F9**, talk, let go. Or tap it, talk as long as you like, and tap again. **Escape** drops it.
+- Where Ghost can't write, the words are on your clipboard. In password fields it does nothing at all.
+- "Um", "uh" and stutters are left out.
+- Music pauses and the speaker is muted while you talk.
+- `ghost history` shows what you said, `ghost history plan` finds the ones with "plan" in them.
+- Names it should know, short words for long texts, and the other settings are in
+  [`~/.config/ghost/taste.json`](blood/README.md#names-snippets-and-um).
+
+It reads English, Russian and Ukrainian, with a [TinyASR](https://github.com/dkaraush/tinyasr) model by Telegram. Ghost isn't
+connected with Telegram.
+
+**Not there yet:** a window for the settings, a tray icon, and Tidy, which let an AI service clean up the text. The last version
+that had them is [2026.12.12](https://github.com/detroitpro/ghost/releases/tag/v2026.12.12).
+
+## What it keeps
+
+| Where | What |
+|---|---|
+| `~/.local/share/ghost/history` | what you said in the last 7 days, as text. Never as sound, never from a password field. `"history_days": 0` keeps none |
+| `~/.config/ghost/taste.json` | your settings |
+| the desktop's keyring | the permission to type |
+
+**To remove Ghost:** `sudo apt remove heka-ghost-desktop`, or delete the AppImage,
+`~/.config/autostart/heka-ghost-desktop.desktop`, `~/.local/share/applications/heka-ghost-desktop*.desktop` and
+`~/.local/share/gnome-shell/extensions/ghost-desktop@heka.dev`. What it kept stays until you delete that too. If you had the Rust
+version, `~/.cache/ghost/models` still has its speech model, 2.4 GB that nothing needs any more.
+
+## Work on it
+
+[blood/README.md](blood/README.md) says what is where, how to build it and how to test it. [CONTRIBUTING.md](CONTRIBUTING.md) is about
+reporting a problem and sending a change. Releases: [docs/releasing.md](docs/releasing.md).
+
+[MIT](LICENSE)

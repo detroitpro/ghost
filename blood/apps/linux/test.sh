@@ -10,6 +10,9 @@ if [[ -z ${WORK:-} ]]; then
   export WORK models
   (cd "$here/../.." && blood build --release linux.main -o "$WORK/ghost")
   mkdir -m 700 "$WORK/run" "$WORK/home"
+  mkdir -p "$WORK/home/.config/ghost"
+  echo '{ "dictionary": [{ "term": "DINO", "sounds_like": ["dinosaurs"] }], "snippets": [{ "say": "can fly", "write": "can dance" }] }' \
+    >"$WORK/home/.config/ghost/taste.json"
   # A home of its own, or the keyring that Ghost asks for would open the real one's files.
   # And no screen: the bubble and the clipboard would be the real ones.
   unset DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME PULSE_SERVER PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
@@ -52,7 +55,8 @@ portal Press dictate false >/dev/null
 heard Written
 typed=$(portal Typed)
 awk '/VmHWM/ { printf "     %d MB of memory at most\n", $2 / 1024 }' "/proc/$ghost/status"
-want="Many people don't think about them as dinosaurs because they have feathers and can fly."
+# "dinosaurs" and "can fly" are in the dictionary and the snippets made above.
+want="Many people don't think about them as DINO because they have feathers and can dance."
 if [[ $typed == *"$want"* ]]; then echo "ok   $typed"; else echo "FAIL $typed"; exit 1; fi
 muted no
 echo "ok   the speaker has its sound back"

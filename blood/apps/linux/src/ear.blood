@@ -87,7 +87,7 @@ pub fn read(m: tinyasr.Model, v: tinyasr.Vad, w: Wires)
             .Begin | .Forget => { d = tinyasr.Dictation.new() },
             .Piece(samples) => {
                 d.add(v, [x.to_f32() / 32768.0 for x in samples])
-                if d.read_ready(m) { let _ = w.news.send(.Words(ghost.Words.of(d.text))) }
+                if d.read_ready(m) { let _ = w.news.send(.Words(ghost.Words.of(d.text).polish(ghost.Taste {}))) }
             },
             .End => {
                 let _ = w.words.send(ghost.Words.of(d.finish(m)))

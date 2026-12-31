@@ -73,6 +73,9 @@ pub service Clipboard { fn copy(words: Words) fails { Trouble }; }
 /// Other sound on this computer, quiet while someone dictates.
 pub service Room { fn hush(); fn unhush(); }
 
+/// How this person wants it. Asked each time, so a change counts from the next dictation on.
+pub service Tastes { fn now() -> Taste; }
+
 /// Past dictations, when they are kept.
 pub service Memory { fn keep(words: Words, app: str); }
 

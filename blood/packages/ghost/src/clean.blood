@@ -1,0 +1,152 @@
+/// What was heard, made into text someone would write: without "um", without a word said three times, and nothing that
+/// could end a line. No model, no waiting.
+namespace ghost
+
+/// Said while thinking, never meant as text. In capitals they mean something else: ER is a hospital.
+priv const FILLERS: [str; 12] = ["um", "umm", "uh", "uhh", "uhm", "er", "erm", "hmm", "hm", "mmm", "эм", "ммм"]
+
+/// A word said this often in a row is kept once. Twice stays: "that that" and "had had" are English.
+priv const STUTTER: u64 = 3
+
+/// What stands between two spaces: marks, a word, and marks.
+priv struct Token { before: str, word: str, after: str }
+
+priv fn Token.of(t: str) -> Token {
+    let first: Option<u64> = .None
+    let end: u64 = 0
+    let inside = false
+    for (at, c) in t.char_indices() {
+        if inside { end = at }
+        inside = std.text.is_alphanumeric(c)
+        if inside && first.is_none() { first = .Some(at) }
+    }
+    if inside { end = t.len() }
+    match first {
+        .Some(from) => Token { before: t[0..from].clone(), word: t[from..end].clone(), after: t[end..t.len()].clone() },
+        .None => Token { before: t.clone(), word: "", after: "" },
+    }
+}
+
+priv fn Token.is_filler(t: Token) -> bool {
+    let shouted = t.word.len() > 1 && t.word == std.text.upper(t.word)
+    let word = std.text.lower(t.word)
+    let any = false
+    for f in FILLERS { any = any || f == word }
+    any && !shouted
+}
+
+/// Whether a sentence ends here.
+priv fn Token.ends(t: Token) -> bool {
+    let last = if t.word.is_empty() { t.before } else { t.after }
+    last.ends_with(".") || last.ends_with("?") || last.ends_with("!")
+}
+
+/// Gives the word a capital, if it begins with a letter.
+priv fn Token.raise(mut t: Token) {
+    let out = ""
+    for c in t.word.chars() { out.push_char(if out.is_empty() { std.text.upper_char(c) } else { c }) }
+    t.word = out
+}
+
+/// The first mark that ends a sentence, or an empty text.
+priv fn mark(s: str) -> str {
+    let found = ""
+    for c in s.chars() { if found.is_empty() && (c == '.' || c == '?' || c == '!') { found.push_char(c) } }
+    found
+}
+
+/// Whether there is nothing here but marks that close something.
+priv fn only_marks(s: str) -> bool {
+    for c in s.chars() { if !(c == ',' || c == '.' || c == ';' || c == ':' || c == '?' || c == '!') { return false } }
+    !s.is_empty()
+}
+
+priv fn without_fillers(tokens: Vec<Token>) -> Vec<Token> {
+    let out: Vec<Token> = []
+    // The capital of a sentence that began with a filler goes to the next word.
+    let raise = false
+    for t in tokens {
+        if !t.is_filler() {
+            let kept = t.clone()
+            if raise && !kept.word.is_empty() {
+                kept.raise()
+                raise = false
+            }
+            out.push(kept)
+            continue
+        }
+        let last = out.len()
+        let begins = last == 0 || out[last - 1].ends()
+        if begins && t.word != std.text.lower(t.word) { raise = true }
+        let end = mark(t.after)
+        if !end.is_empty() {
+            // The sentence ends on the word before it, in place of a comma there.
+            if !begins { out[last - 1].after = "${without_comma(out[last - 1].after)}$end" }
+            raise = true
+        } else if t.after.contains(",") && last > 0 { out[last - 1].after = without_comma(out[last - 1].after) }
+    }
+    out
+}
+
+priv fn without_comma(after: str) -> str {
+    if after.ends_with(",") || after.ends_with(";") || after.ends_with(":") { after[0..after.len() - 1].clone() } else { after.clone() }
+}
+
+priv fn without_stutter(tokens: Vec<Token>) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    while i < tokens.len() {
+        let word = std.text.lower(tokens[i].word)
+        let next = i + 1
+        while !word.is_empty() && next < tokens.len() && std.text.lower(tokens[next].word) == word { next += 1 }
+        if next - i >= STUTTER {
+            out.push(Token { after: tokens[next - 1].after.clone(), ..tokens[i].clone() })
+        } else { for k in i..next { out.push(tokens[k].clone()) } }
+        i = next
+    }
+    out
+}
+
+/// Cleans up what was heard. Empty when nothing but fillers is left.
+pub fn clean(heard: str) -> str {
+    let tokens: Vec<Token> = []
+    for t in heard.split(" ") {
+        if t.is_empty() { continue }
+        let last = tokens.len()
+        // A mark on its own belongs to the word before it.
+        if only_marks(t) && last > 0 && !tokens[last - 1].word.is_empty() { tokens[last - 1].after.push(t) } else { tokens.push(Token.of(t)) }
+    }
+    let out = ""
+    for t in without_stutter(without_fillers(tokens)) {
+        if !out.is_empty() && !(t.word.is_empty() && only_marks(t.before)) { out.push(" ") }
+        out.push(t.before)
+        out.push(t.word)
+        out.push(t.after)
+    }
+    out
+}
+
+/// Text that does nothing but say something: no controls, no signs that turn the direction of writing, one space between
+/// words, and one line unless `lines` may stay.
+pub fn plain_text(raw: str, lines: bool) -> str {
+    let out = ""
+    let space = false
+    for c in raw.chars() {
+        if lines && (c == '\n' || c == '\t') {
+            out.push_char(c)
+            space = false
+            continue
+        }
+        let breaks = c >= '\t' && c <= '\r' || c == '\u{85}' || c == '\u{2028}' || c == '\u{2029}'
+        if breaks || std.text.is_whitespace(c) {
+            space = !out.is_empty() && !out.ends_with("\n")
+            continue
+        }
+        let turns = c == '\u{200e}' || c == '\u{200f}' || c == '\u{61c}' || c >= '\u{202a}' && c <= '\u{202e}' || c >= '\u{2066}' && c <= '\u{2069}'
+        if c < ' ' || c >= '\u{7f}' && c <= '\u{9f}' || turns { continue }
+        if space { out.push(" ") }
+        space = false
+        out.push_char(c)
+    }
+    out
+}

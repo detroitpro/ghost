@@ -85,7 +85,8 @@ running() { # The AppImage, on a desktop of its own.
   pids+=($!)
   ghost=$!
   is() { # VERSION
-    [[ $(<"$(dirname "$(readlink "/proc/$ghost/exe")")/../share/ghost/version") == "$1" ]]
+    # `cat` and not `$(<file)`: Bash 5.2 ends the whole script when there is no file for a moment, as while Ghost starts again.
+    [[ $(cat "$(dirname "$(readlink "/proc/$ghost/exe")")/../share/ghost/version") == "$1" ]]
   }
   waits "it asks for the key" seen "binds dictate"
   waits "it is the old one" is 2026.12.20

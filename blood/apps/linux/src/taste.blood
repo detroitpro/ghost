@@ -2,10 +2,13 @@
 /// `{ "dictionary": [{ "term": "Blood", "sounds_like": ["bloot"] }], "snippets": [{ "say": "my email", "write": "me@example.com" }] }`
 namespace linux
 
+pub fn taste_file() -> str needs { std.sys.Env } {
+    std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".config"), "ghost/taste.json")
+}
+
 /// Read each time, so a change counts from the next dictation on. A file with a mistake in it is told about and not used.
 pub fn taste() -> ghost.Taste needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let home = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".config")
-    let path = std.path.join(home, "ghost/taste.json")
+    let path = taste_file()
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { kind: .NotFound, .. } => return ghost.Taste {},
         std.sys.IoError { kind, .. } => {

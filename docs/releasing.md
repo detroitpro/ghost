@@ -52,6 +52,9 @@ steps:
 3. **Verify the published release.** Confirm the assets and `latest.json` exist on GitHub
    Releases, and run `ghost update` on a machine with the previous release.
 
+`docs/whats-new.md` comes before the list of changes in the release notes, and installed Ghosts show it. Delete the
+file once everybody has read it.
+
 ### Dry Run
 
 `gh workflow run release.yml --ref <branch>` does all of that without publishing, and keeps the

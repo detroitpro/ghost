@@ -1,0 +1,59 @@
+/// What the tasks and the core say to each other. Everything between two tasks goes through here.
+namespace linux
+
+pub struct Wires {
+    /// From the key: down and up.
+    presses: std.sync.Channel<ghost.Press>
+    finger: std.sync.Shared<std.sync.Mutex<ghost.Finger>>
+    /// To Escape: take it, give it back. And whether it was pressed.
+    wanted: std.sync.Channel<bool>
+    escaped: std.sync.Shared<std.sync.Atomic<bool>>
+    /// To the microphone, and what it says back.
+    orders: std.sync.Channel<Order>
+    says: std.sync.Channel<Microphone>
+    /// The loudest sample of the last 20 ms, for the bubble.
+    loud: std.sync.Shared<std.sync.Atomic<u32>>
+    /// From the microphone to the reader, and what was said.
+    sounds: std.sync.Channel<Sound>
+    words: std.sync.Channel<ghost.Words>
+    /// To the clipboard, and whether it worked.
+    copies: std.sync.Channel<ghost.Words>
+    copied: std.sync.Channel<bool>
+    /// Other sound: true for quiet, false for as it was.
+    quiet: std.sync.Channel<bool>
+    moods: std.sync.Channel<ghost.Mood>
+}
+
+pub fn Wires.new() -> Wires {
+    Wires { presses: std.sync.Channel.unbounded(), finger: std.sync.Shared.new_mutex<ghost.Finger>(ghost.Finger.new()),
+        wanted: std.sync.Channel.unbounded(), escaped: std.sync.Shared.new_atomic<bool>(false), orders: std.sync.Channel.unbounded(),
+        says: std.sync.Channel.unbounded(), loud: std.sync.Shared.new_atomic<u32>(0), sounds: std.sync.Channel.unbounded(),
+        words: std.sync.Channel.unbounded(), copies: std.sync.Channel.unbounded(), copied: std.sync.Channel.unbounded(),
+        quiet: std.sync.Channel.unbounded(), moods: std.sync.Channel.unbounded() }
+}
+
+/// Nothing more will be asked. Each task ends when it has done what it was asked before.
+pub fn Wires.hang_up(w: Wires) {
+    w.orders.close()
+    w.wanted.close()
+    w.copies.close()
+    w.quiet.close()
+    w.moods.close()
+}
+
+pub fn Wires.release(move w: Wires) {
+    let Wires { presses, finger, wanted, escaped, orders, says, loud, sounds, words, copies, copied, quiet, moods } = move w
+    std.sync.Channel.release(move presses)
+    std.sync.Shared.release_mutex(move finger)
+    std.sync.Channel.release(move wanted)
+    std.sync.Shared.release_atomic(move escaped)
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move says)
+    std.sync.Shared.release_atomic(move loud)
+    std.sync.Channel.release(move sounds)
+    std.sync.Channel.release(move words)
+    std.sync.Channel.release(move copies)
+    std.sync.Channel.release(move copied)
+    std.sync.Channel.release(move quiet)
+    std.sync.Channel.release(move moods)
+}

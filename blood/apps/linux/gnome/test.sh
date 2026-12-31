@@ -17,6 +17,7 @@ enabled-extensions=['ghost-desktop@heka.dev']
 welcome-dialog-last-shown-version='999'
 [org/gnome/desktop/interface]
 toolkit-accessibility=true"
-export BEFORE='python3 "$here/portal.py" & echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; . "$root/blood/tools/own-sound.sh"'
+export BEFORE='python3 "$here/portal.py" & echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; . "$root/blood/tools/own-sound.sh"
+  pactl load-module module-null-sink sink_name=speaker >/dev/null; pactl set-default-sink speaker'
 "$root/blood/tools/own-gnome.sh" "$work" python3 "$here/session.py" "$work" "$work/ghost" \
   --model "$models/en-ru-uk.tzf" --voice "$models/silero_vad.onnx" --app ghost-test

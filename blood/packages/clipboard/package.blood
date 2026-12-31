@@ -1,0 +1,6 @@
+/// Puts text on the clipboard.
+Package {
+    name: "clipboard"
+    caps: [.Env, .Fs, .Net]
+    deps: [Dep { name: "x11", caps: [.Env, .Fs, .Net] }]
+}

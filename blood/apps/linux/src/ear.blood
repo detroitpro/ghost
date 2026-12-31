@@ -14,40 +14,42 @@ pub enum Sound { Begin, Piece { samples: Vec<i16> }, End, Forget }
 @derive(Copy, Eq, Show)
 pub enum Microphone { On, Gone }
 
-/// Does what it is told, one dictation after another, until `orders` closes.
-pub fn listen_to(microphone: str, orders: std.sync.Channel<Order>, says: std.sync.Channel<Microphone>, sounds: std.sync.Channel<Sound>)
+/// Does what it is told, one dictation after another, until the wire closes.
+pub fn listen_to(microphone: str, w: Wires)
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    while (try orders.recv()) is .Ok(order) {
+    while (try w.orders.recv()) is .Ok(order) {
         if !(order is .Start) { continue }
-        let heard = try dictation(microphone, orders, says, sounds)
+        let heard = try dictation(microphone, w)
         if heard is .Err(_) {
-            let _ = sounds.send(.Forget)
-            let _ = says.send(.Gone)
+            let _ = w.sounds.send(.Forget)
+            let _ = w.says.send(.Gone)
         }
     }
-    sounds.close()
+    w.sounds.close()
 }
 
-priv fn dictation(microphone: str, orders: std.sync.Channel<Order>, says: std.sync.Channel<Microphone>, sounds: std.sync.Channel<Sound>)
+priv fn dictation(microphone: str, w: Wires)
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { pulse.Error } {
     let s = pulse.Sound.open("Ghost")?
     defer pulse.Sound.close(move s)
     s.listen(pulse.Listen { from: microphone.clone() })?
     let samples: Vec<i16> = []
     if !s.hear(mut samples, 3000 * MS)? { fail .TimedOut }
-    let _ = sounds.send(.Begin)
-    let _ = says.send(.On)
+    let _ = w.sounds.send(.Begin)
+    let _ = w.says.send(.On)
     loop {
-        let _ = sounds.send(.Piece(std.mem.take(mut samples)))
-        match orders.try_recv() {
+        let loudest = samples.fold(0u32, { most, x => std.num.max(most, std.num.max(x.to_i32(), -x.to_i32()).to_u32()) })
+        w.loud.with { l => l.store(loudest, .Relaxed) }
+        let _ = w.sounds.send(.Piece(std.mem.take(mut samples)))
+        match w.orders.try_recv() {
             .Err(.Empty) => {},
             .Ok(.Start) => {},
             .Ok(.Finish) => {
-                let _ = sounds.send(.End)
+                let _ = w.sounds.send(.End)
                 return
             },
             .Ok(.Forget) | .Err(.Closed) => {
-                let _ = sounds.send(.Forget)
+                let _ = w.sounds.send(.Forget)
                 return
             },
         }
@@ -56,10 +58,10 @@ priv fn dictation(microphone: str, orders: std.sync.Channel<Order>, says: std.sy
 }
 
 /// Reads along, and gives all the words at the end.
-pub fn read(m: tinyasr.Model, v: tinyasr.Vad, sounds: std.sync.Channel<Sound>, words: std.sync.Channel<ghost.Words>)
+pub fn read(m: tinyasr.Model, v: tinyasr.Vad, w: Wires)
     needs { std.tasks.Tasks } {
     let d = tinyasr.Dictation.new()
-    while (try sounds.recv()) is .Ok(sound) {
+    while (try w.sounds.recv()) is .Ok(sound) {
         match sound {
             .Begin | .Forget => { d = tinyasr.Dictation.new() },
             .Piece(samples) => {
@@ -67,29 +69,29 @@ pub fn read(m: tinyasr.Model, v: tinyasr.Vad, sounds: std.sync.Channel<Sound>, w
                 let _ = d.read_ready(m)
             },
             .End => {
-                let _ = words.send(ghost.Words.of(d.finish(m)))
+                let _ = w.words.send(ghost.Words.of(d.finish(m)))
                 d = tinyasr.Dictation.new()
             },
         }
     }
-    words.close()
+    w.words.close()
 }
 
-pub layer Ear(orders: std.sync.Channel<Order>, says: std.sync.Channel<Microphone>, words: std.sync.Channel<ghost.Words>): ghost.Listener
+pub layer Ear(w: Wires): ghost.Listener
     needs { std.tasks.Tasks } {
     fn start() fails { ghost.Trouble } {
         // What an earlier dictation left behind.
-        while says.try_recv() is .Ok(_) {}
-        let _ = orders.send(.Start)
-        if (try says.recv()) != .Ok(.On) { fail .NoMicrophone }
+        while w.says.try_recv() is .Ok(_) {}
+        let _ = w.orders.send(.Start)
+        if (try w.says.recv()) != .Ok(.On) { fail .NoMicrophone }
     }
     fn listen() fails { ghost.Trouble } {
         std.tasks.sleep(std.time.Duration { ns: 20_000_000 }) catch { std.tasks.Cancelled => fail .NoMicrophone }
-        if says.try_recv() is .Ok(.Gone) { fail .NoMicrophone }
+        if w.says.try_recv() is .Ok(.Gone) { fail .NoMicrophone }
     }
     fn finish() -> ghost.Words fails { ghost.Trouble } {
-        let _ = orders.send(.Finish)
-        words.recv() catch { std.sync.ChannelClosed => fail .NoMicrophone }
+        let _ = w.orders.send(.Finish)
+        w.words.recv() catch { std.sync.ChannelClosed => fail .NoMicrophone }
     }
-    fn stop() { let _ = orders.send(.Forget) }
+    fn stop() { let _ = w.orders.send(.Forget) }
 }

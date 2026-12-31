@@ -1,0 +1,79 @@
+/// Other sound on this computer, while someone dictates: players pause, and the speaker is muted for the rest.
+namespace linux
+
+/// Where the muted speaker's name is kept meanwhile. If Ghost dies in between, the next start gives it its sound back.
+priv fn note() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "ghost-muted") }
+
+pub fn keep_quiet(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    unmute()
+    while (try w.quiet.recv()) is .Ok(quiet) {
+        if !quiet { continue }
+        let paused = pause()
+        mute()
+        // Until it may be as it was, or Ghost stops.
+        let _ = (try w.quiet.recv()).is_ok()
+        unmute()
+        resume(paused)
+    }
+}
+
+priv fn pause() -> Vec<str> needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    let paused = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        desktop.pause_players(mut b)?
+    }
+    match paused {
+        .Ok(names) => names.clone(),
+        .Err(e) => {
+            std.sys.Stdio.eprintln("can't pause players: $e")
+            []
+        },
+    }
+}
+
+priv fn resume(names: Vec<str>) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    if names.is_empty() { return }
+    let resumed = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        desktop.resume_players(mut b, names)?
+    }
+    if resumed is .Err(e) { std.sys.Stdio.eprintln("can't let players play on: $e") }
+}
+
+priv fn mute() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    try {
+        let s = pulse.Sound.open("Ghost")?
+        defer pulse.Sound.close(move s)
+        let speaker = s.speaker("")?
+        if speaker.muted { return }
+        std.sys.write_text(note(), speaker.name)?
+        s.mute(speaker.name, true)?
+    } catch {
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("not muted, because that can't be written down: $kind"),
+        pulse.Error.NoServer | pulse.Error.Gone | pulse.Error.TimedOut | pulse.Error.Refused { .. } | pulse.Error.Broken { .. } =>
+            std.sys.Stdio.eprintln("can't mute the speaker"),
+    }
+}
+
+/// Gives the speaker we muted its sound back. Does nothing when there is none.
+priv fn unmute() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    let path = note()
+    let speaker = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => return }
+    try {
+        let s = pulse.Sound.open("Ghost")?
+        defer pulse.Sound.close(move s)
+        s.mute(speaker, false)?
+        std.sys.Fs.remove(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("can't remove $path: $kind"),
+        pulse.Error.NoServer | pulse.Error.Gone | pulse.Error.TimedOut | pulse.Error.Refused { .. } | pulse.Error.Broken { .. } =>
+            std.sys.Stdio.eprintln("can't unmute the speaker"),
+    }
+}
+
+pub layer Quiet(w: Wires): ghost.Room {
+    fn hush() { let _ = w.quiet.send(true) }
+    fn unhush() { let _ = w.quiet.send(false) }
+}

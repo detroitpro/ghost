@@ -29,6 +29,12 @@ pub struct Now {
     pub wm_class: Option<str> = .None
     pub window: Option<u64> = .None
     pub overview: bool = false
+    /// Where the mouse is: x and y.
+    pub pointer: Option<Vec<i32>> = .None
+    /// Where the text cursor is: x, y and its height.
+    pub caret: Option<Vec<i32>> = .None
+    /// The window with the keyboard: x, y, width and height.
+    pub focus: Option<Vec<i32>> = .None
     priv text_input: Option<TextInput> = .None
 }
 
@@ -40,6 +46,16 @@ priv fn name(app_id: Option<str>, wm_class: Option<str>) -> str {
 pub fn Aim.app(a: Aim) -> str { name(a.app_id, a.wm_class) }
 
 pub fn Now.app(n: Now) -> str { name(n.app_id, n.wm_class) }
+
+/// Where a mark belongs that shouldn't cover what someone writes: right below the text cursor when it is known and in
+/// the window with the keyboard, or else at the mouse.
+pub fn Now.anchor(n: Now) -> Option<(i32, i32)> {
+    if n.caret is .Some(c) && c.len() == 3 && c[2] > 0 && c[2] <= 160 && n.focus is .Some(f) && f.len() == 4
+        && c[0] >= f[0] && c[0] < f[0] + f[2] && c[1] >= f[1] && c[1] < f[1] + f[3] {
+        return .Some((c[0], c[1] + c[2]))
+    }
+    if n.pointer is .Some(p) && p.len() == 2 { .Some((p[0], p[1])) } else { .None }
+}
 
 /// A password field, or GNOME's own search, which counts as one.
 pub fn Now.is_secret(n: Now) -> bool { n.overview || (n.text_input is .Some(t) && t.sensitive) }
@@ -86,4 +102,7 @@ test "reads what the helper says" {
     assert decoded<Now>(r#"{"overview":false,"text_input":null}"#) is .Some(quiet) && !quiet.is_secret()
     assert decoded<Now>(r#"{"overview":true}"#) is .Some(search) && search.is_secret()
     assert decoded<Aim>("no").is_none()
+    assert decoded<Now>(r#"{"pointer":[66,88],"caret":[90,100,18],"focus":[10,20,200,300]}"#) is .Some(here) && here.anchor() == .Some((90, 118))
+    // A cursor outside the window is an old one.
+    assert decoded<Now>(r#"{"pointer":[66,88],"caret":[900,100,18],"focus":[10,20,200,300]}"#) is .Some(old) && old.anchor() == .Some((66, 88))
 }

@@ -1,5 +1,5 @@
 /// The file that lets a program talk to an X server: a list of cookies, one per display.
-namespace overlay.auth
+namespace x11.auth
 
 @derive(Eq, Show)
 pub struct Cookie { pub name: str = "", pub data: Vec<u8> = [] }

@@ -1,0 +1,5 @@
+/// The X server, spoken to over its socket.
+Package {
+    name: "x11"
+    caps: [.Env, .Fs, .Net]
+}

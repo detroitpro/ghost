@@ -1,0 +1,2 @@
+/// What Ghost looks like, as pixels.
+Package { name: "look" }

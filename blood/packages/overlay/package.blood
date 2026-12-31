@@ -1,4 +1,5 @@
 Package {
     name: "overlay"
     caps: [.Env, .Fs, .Net]
+    deps: [Dep { name: "x11", caps: [.Env, .Fs, .Net] }]
 }

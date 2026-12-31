@@ -64,19 +64,19 @@ priv fn write(words: Words, meant: Field) needs { Desk } fails { Why } {
 }
 
 /// Gets the words to the cursor, or else to the clipboard.
-priv fn deliver(words: Words, meant: Field) -> Outcome needs { Desk, Memory } {
+priv fn deliver(words: Words, meant: Field) -> Outcome needs { Desk, Clipboard, Memory } {
     let written = try write(words, meant)
     if written is .Err(.Secret) { return .Secret }
     Memory.keep(words, meant.app)
     let .Err(why) = written else { return .Written(words.length()) }
-    match try Desk.copy(words) {
+    match try Clipboard.copy(words) {
         .Ok(_) => .Copied(why),
         .Err(trouble) => .Failed(trouble),
     }
 }
 
 /// Waits for the key and takes one dictation.
-pub fn once() -> Outcome needs { Key, Escape, Listener, Desk, Room, Memory, Face, std.sys.Clock } {
+pub fn once() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, std.sys.Clock } {
     let press = Key.wait() catch { trouble => return .Failed(trouble) }
     while !press.down { press = Key.wait() catch { trouble => return .Failed(trouble) } }
     let field = Desk.aim()

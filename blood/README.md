@@ -15,13 +15,16 @@ Shell runs only JavaScript.
 | `packages/ghost` | Ghost itself: one dictation from the key to the text. It touches nothing outside directly, so tests run whole dictations in made-up time |
 | `packages/desktop` | What Ghost asks of a Linux desktop: which text field has the keyboard, writing in it, the shortcut, Escape, the keyring |
 | `packages/overlay` | A see-through window that floats above the others and lets clicks through. For any program |
+| `packages/clipboard` | Puts text on the clipboard. For any program |
+| `packages/x11` | The connection to the X server that `overlay` and `clipboard` share. For any program |
+| `packages/look` | What Ghost looks like, as pixels: the bubble |
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
 | `packages/tinyasr` | Speech to text with Telegram's TinyASR models. For any program |
-| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. No window or bubble yet |
+| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows it listens, players pause and the speaker is muted meanwhile. No settings, history or Tidy yet |
 | `apps/hear` | The first dictation in Blood: listens for some seconds and prints what was said |
 | `apps/read_try` | Reads recordings with a speech model and says how long it took |
-| `apps/bubble` | A first try of Ghost's floating bubble on top of `overlay` |
+| `apps/bubble` | Shows the bubble alone. Tries `overlay` |
 | `apps/desk` | Says what this desktop offers Ghost: shortcut, typing, pictures, tray and so on |
 | `apps/dbus_try` | Tries `dbus` against GLib |
 | `apps/mic_try` | Listens to a microphone and says what it hears in numbers. Tries `pulse` on a made-up sound card |

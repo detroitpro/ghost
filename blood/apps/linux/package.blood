@@ -4,10 +4,14 @@ Package {
     entry: "linux.main"
     caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "clipboard", caps: [.Env, .Fs, .Net] }
         Dep { name: "desktop", caps: [.Clock, .Env, .Net] }
         Dep { name: "dbus", caps: [.Clock, .Env, .Net] }
         Dep { name: "ghost", caps: [] }
+        Dep { name: "look", caps: [] }
+        Dep { name: "overlay", caps: [.Env, .Fs, .Net] }
         Dep { name: "pulse", caps: [.Clock, .Env, .Fs, .Net] }
         Dep { name: "tinyasr", caps: [.Scheduler] }
+        Dep { name: "x11", caps: [.Env, .Fs, .Net] }
     ]
 }

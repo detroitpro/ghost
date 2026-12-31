@@ -1,0 +1,93 @@
+/// Text on the clipboard. On X11 a clipboard isn't a place: the program that copied keeps the text and hands it out each
+/// time someone pastes. GNOME and KDE pass it on to Wayland programs.
+namespace clipboard
+
+/// Text we hold until someone else copies something. Close it with `close`.
+pub linear struct Clipboard {
+    priv line: x11.Line
+    priv window: u32
+    priv names: Names
+    priv text: std.Redacted<str>
+}
+
+@derive(Copy)
+priv struct Names { clipboard: u32, targets: u32, utf8: u32, mime: u32, plain: u32 }
+
+/// The longest text, in bytes. More would have to go in pieces.
+pub const MOST: u64 = 200_000
+
+/// Copies `text`. From here on it is what gets pasted, as long as `serve` runs.
+pub fn Clipboard.hold(text: std.Redacted<str>) -> Clipboard
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix } fails { x11.Error } {
+    if text.expose().len() > MOST { fail .Broken("too long for the clipboard") }
+    let line = x11.Line.open()?
+    let window = line.setup.id_base
+    let c = Clipboard { line: move line, window, names: Names { clipboard: 0, targets: 0, utf8: 0, mime: 0, plain: 0 }, text: text.clone() }
+    c.take() catch {
+        e => {
+            Clipboard.close(move c)
+            fail e
+        },
+    }
+    move c
+}
+
+priv fn Clipboard.take(mut c: Clipboard) needs { std.sys.Net } fails { x11.Error } {
+    c.names = Names { clipboard: c.line.atom("CLIPBOARD")?, targets: c.line.atom("TARGETS")?, utf8: c.line.atom("UTF8_STRING")?,
+        mime: c.line.atom("text/plain;charset=utf-8")?, plain: c.line.atom("text/plain")? }
+    x11.wire.create_unseen_window(mut c.line.tx, c.window, c.line.setup.root)
+    x11.wire.set_selection_owner(mut c.line.tx, c.window, c.names.clipboard)
+    x11.wire.get_selection_owner(mut c.line.tx, c.names.clipboard)
+    if std.bytes.load_u32_le(c.line.reply()?, 8) != c.window { fail .Broken("someone else took the clipboard") }
+}
+
+/// Hands the text to everyone who pastes, until someone else copies something.
+pub fn Clipboard.serve(mut c: Clipboard) needs { std.sys.Net } fails { x11.Error } {
+    loop {
+        let event = c.line.event() catch {
+            // Who asked is gone already.
+            x11.Error.Refused { .. } => continue,
+            e => fail e,
+        }
+        match event[0] & 0x7f {
+            x11.wire.SELECTION_CLEAR => return,
+            x11.wire.SELECTION_REQUEST => {
+                let w = x11.wire.wanted(event) catch { e => fail .Broken(e.what.clone()) }
+                give(mut c.line.tx, c.names, w, c.text)
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Puts what was asked for where it was asked for, and says so.
+priv fn give(mut out: std.bytes.Bytes, n: Names, w: x11.wire.Wanted, text: std.Redacted<str>) {
+    let given = w.selection == n.clipboard
+    if given && w.target == n.targets {
+        x11.wire.change_property_u32(mut out, w.requestor, w.property, x11.wire.ATOM_ATOM, [n.targets, n.utf8, n.mime, n.plain])
+    } else if given && (w.target == n.utf8 || w.target == n.mime || w.target == n.plain) {
+        x11.wire.change_property_text(mut out, w.requestor, w.property, w.target, text.expose().to_owned())
+    } else { given = false }
+    x11.wire.answer_wanted(mut out, w, given)
+}
+
+pub fn Clipboard.close(move c: Clipboard) needs { std.sys.Net } {
+    let Clipboard { line, window: _, names: _, text: _ } = move c
+    x11.Line.close(move line)
+}
+
+test "gives the text in each way it is asked for, and says no to the rest" {
+    let n = Names { clipboard: 1, targets: 2, utf8: 3, mime: 4, plain: 5 }
+    let text = std.Redacted.new("héllo")
+    for target in [3u32, 4u32, 5u32, 9u32] {
+        let out = std.bytes.Bytes.new()
+        give(mut out, n, x11.wire.Wanted { time: 7, requestor: 70, selection: 1, target, property: 80 }, text)
+        let v = out.view_of()
+        let answer = v.len() - 44
+        assert v[answer] == 25 && v[answer + 12] == 31
+        let given = target != 9
+        assert std.bytes.load_u32_le(v, answer + 32) == (if given { 80 } else { 0 })
+        assert (v[0] == 18) == given
+        if given { assert std.bytes.to_str(v[24..30])? == "héllo" }
+    }
+}

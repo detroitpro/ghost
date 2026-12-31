@@ -1,0 +1,41 @@
+/// The clipboard. Whoever copies on X11 has to stay and hand it out, so a task does that.
+namespace linux
+
+pub fn keep_clipboard(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+    let next: Option<ghost.Words> = .None
+    loop {
+        let words = match next {
+            .Some(more) => more.clone(),
+            .None => w.copies.recv() catch { std.sync.ChannelClosed => return },
+        }
+        next = hold(words, w) catch { e => {
+            std.sys.Stdio.eprintln("the clipboard: $e")
+            let _ = w.copied.send(false)
+            .None
+        } }
+    }
+}
+
+/// Hands the words out until someone else copies something, or until Ghost copies something new. Then it gives that.
+priv fn hold(words: ghost.Words, w: Wires) -> Option<ghost.Words>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.tasks.Tasks } fails { x11.Error } {
+    race {
+        { hand_out(words, w)?; Option<ghost.Words>.None },
+        { match try w.copies.recv() { .Ok(more) => .Some(more), .Err(_) => .None } },
+    }
+}
+
+priv fn hand_out(words: ghost.Words, w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net } fails { x11.Error } {
+    let c = clipboard.Clipboard.hold(std.Redacted.new(words.reveal().to_owned()))?
+    defer clipboard.Clipboard.close(move c)
+    let _ = w.copied.send(true)
+    c.serve()?
+}
+
+pub layer Paper(w: Wires): ghost.Clipboard {
+    fn copy(words: ghost.Words) fails { ghost.Trouble } {
+        while w.copied.try_recv() is .Ok(_) {}
+        let _ = w.copies.send(words.clone())
+        if w.copied.recv_timeout(3000 * MS) != .Ok(true) { fail .CannotCopy }
+    }
+}

@@ -69,7 +69,7 @@ priv fn keyboard_at(script: Script, now: u64) -> Field {
     field
 }
 
-priv layer World(move script: Script): Key, Escape, Listener, Desk, Room, Memory, Face, Stage
+priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, Stage
     needs { std.sys.Clock, std.sys.Clock.TestControl } {
     let seen: Shared<Mutex<Seen>> = opened(script)
     fn look() -> Seen { seen.with_mutex { s => s.clone() } }
@@ -176,7 +176,7 @@ priv layer World(move script: Script): Key, Escape, Listener, Desk, Room, Memory
     fn show(mood: Mood) { seen.with_mutex { mut s => s.mood = mood } }
 }
 
-priv fn play() -> (Outcome, Seen) needs { Key, Escape, Listener, Desk, Room, Memory, Face, Stage, std.sys.Clock } {
+priv fn play() -> (Outcome, Seen) needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, Stage, std.sys.Clock } {
     let outcome = once()
     (outcome, Stage.look())
 }

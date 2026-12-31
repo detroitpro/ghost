@@ -1,4 +1,4 @@
-namespace overlay.tests
+namespace x11.tests
 
 priv fn push_part(mut b: std.bytes.Bytes, part: str) {
     b.push_u16_be(part.len().to_u16())
@@ -18,27 +18,27 @@ priv fn entry(number: str, name: str, data: str) -> std.bytes.Bytes {
 test "the cookie of the right display is found" {
     let file = entry("0", "MIT-MAGIC-COOKIE-1", "zero")
     file.push_bytes(entry("1", "MIT-MAGIC-COOKIE-1", "one").view_of())
-    assert overlay.auth.find(file.view_of(), "1").data == std.bytes.of_str("one")
-    assert overlay.auth.find(file.view_of(), "7").data.is_empty()
+    assert x11.auth.find(file.view_of(), "1").data == std.bytes.of_str("one")
+    assert x11.auth.find(file.view_of(), "7").data.is_empty()
 }
 
 test "a cookie without a display number is for every display" {
     let file = entry("", "MIT-MAGIC-COOKIE-1", "any")
-    assert overlay.auth.find(file.view_of(), "3").data == std.bytes.of_str("any")
+    assert x11.auth.find(file.view_of(), "3").data == std.bytes.of_str("any")
 }
 
 test "a cut-off cookie file gives no cookie" {
     let file = entry("0", "MIT-MAGIC-COOKIE-1", "zero")
-    for n in 0..file.len() { assert overlay.auth.find(file.view_of()[0..n], "0").data.is_empty() }
+    for n in 0..file.len() { assert x11.auth.find(file.view_of()[0..n], "0").data.is_empty() }
 }
 
 test "only displays on this computer are taken" {
-    assert overlay.auth.local_display(":0") == .Some("0")
-    assert overlay.auth.local_display(":1.0") == .Some("1")
-    assert overlay.auth.local_display("unix:2") == .Some("2")
-    assert overlay.auth.local_display("far:0") == .None
-    assert overlay.auth.local_display(":x") == .None
-    assert overlay.auth.local_display("") == .None
+    assert x11.auth.local_display(":0") == .Some("0")
+    assert x11.auth.local_display(":1.0") == .Some("1")
+    assert x11.auth.local_display("unix:2") == .Some("2")
+    assert x11.auth.local_display("far:0") == .None
+    assert x11.auth.local_display(":x") == .None
+    assert x11.auth.local_display("") == .None
 }
 
 /// A server with one screen: a 24-bit visual first, then a 32-bit one.
@@ -74,55 +74,55 @@ priv fn answer() -> (std.bytes.Bytes, std.bytes.Bytes) {
 
 test "the setup gives the screen and the transparent visual" {
     let (head, body) = answer()
-    assert overlay.wire.hello_rest(head.view_of())? == body.len()
-    let s = overlay.wire.setup(head.view_of(), body.view_of())?
-    assert s == overlay.wire.Setup { id_base: 0x400000, id_mask: 0x1fffff, max_request: 262140, root: 77,
+    assert x11.wire.hello_rest(head.view_of())? == body.len()
+    let s = x11.wire.setup(head.view_of(), body.view_of())?
+    assert s == x11.wire.Setup { id_base: 0x400000, id_mask: 0x1fffff, max_request: 262140, root: 77,
         width: 1920, height: 1080, argb_visual: 0x5f }
 }
 
 test "a cut-off setup is refused, never read past its end" {
     let (head, body) = answer()
     for n in 0..body.len() {
-        assert (try overlay.wire.setup(head.view_of(), body.view_of()[0..n])).is_err()
+        assert (try x11.wire.setup(head.view_of(), body.view_of()[0..n])).is_err()
     }
 }
 
 test "every request is as long as it says" {
     let checks: Vec<std.bytes.Bytes> = []
     let b = std.bytes.Bytes.new()
-    overlay.wire.intern_atom(mut b, "ATOM_")
+    x11.wire.intern_atom(mut b, "ATOM_")
     checks.push(std.mem.take(mut b))
-    overlay.wire.query_extension(mut b, "SHAPE")
+    x11.wire.query_extension(mut b, "SHAPE")
     checks.push(std.mem.take(mut b))
-    overlay.wire.get_input_focus(mut b)
+    x11.wire.get_input_focus(mut b)
     checks.push(std.mem.take(mut b))
-    overlay.wire.create_colormap(mut b, 1, 2, 3)
+    x11.wire.create_colormap(mut b, 1, 2, 3)
     checks.push(std.mem.take(mut b))
-    let at = overlay.wire.Place { x: -5, y: 7, width: 10, height: 20 }
-    overlay.wire.create_overlay_window(mut b, 1, 2, 3, 4, at)
+    let at = x11.wire.Place { x: -5, y: 7, width: 10, height: 20 }
+    x11.wire.create_overlay_window(mut b, 1, 2, 3, 4, at)
     checks.push(std.mem.take(mut b))
-    overlay.wire.change_property_u32(mut b, 1, 2, 3, [4, 5])
+    x11.wire.change_property_u32(mut b, 1, 2, 3, [4, 5])
     checks.push(std.mem.take(mut b))
-    overlay.wire.change_property_text(mut b, 1, 2, 3, "Ghost")
+    x11.wire.change_property_text(mut b, 1, 2, 3, "Ghost")
     checks.push(std.mem.take(mut b))
-    overlay.wire.map_window(mut b, 1)
+    x11.wire.map_window(mut b, 1)
     checks.push(std.mem.take(mut b))
-    overlay.wire.move_to_top(mut b, 1, -3, 4)
+    x11.wire.move_to_top(mut b, 1, -3, 4)
     checks.push(std.mem.take(mut b))
-    overlay.wire.create_gc(mut b, 1, 2)
+    x11.wire.create_gc(mut b, 1, 2)
     checks.push(std.mem.take(mut b))
     let pixels: Vec<u8> = Vec.filled(16, 9)
-    overlay.wire.put_rows(mut b, 1, 2, 2, 0, pixels)
+    x11.wire.put_rows(mut b, 1, 2, 2, 0, pixels)
     checks.push(std.mem.take(mut b))
-    overlay.wire.set_input_shape(mut b, 129, 1, [])
+    x11.wire.set_input_shape(mut b, 129, 1, [])
     checks.push(std.mem.take(mut b))
-    overlay.wire.set_input_shape(mut b, 129, 1, [at])
+    x11.wire.set_input_shape(mut b, 129, 1, [at])
     checks.push(std.mem.take(mut b))
     for c in checks { assert std.bytes.load_u16_le(c.view_of(), 2).to_u64() * 4 == c.len() }
 }
 
 test "a position left of the screen keeps its sign" {
     let b = std.bytes.Bytes.new()
-    overlay.wire.move_to_top(mut b, 1, -3, 4)
+    x11.wire.move_to_top(mut b, 1, -3, 4)
     assert std.bytes.load_u32_le(b.view_of(), 12) == 0xfffffffd
 }

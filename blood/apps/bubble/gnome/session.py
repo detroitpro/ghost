@@ -31,7 +31,7 @@ def send(method, signature=None, *values):
 def aim():
     """Puts the mouse on the middle of the bubble, or a few pixels off."""
     # By way of the bottom left corner. The top left one opens the overview.
-    for dx, dy in ((-4000, 4000), (410, -387)):
+    for dx, dy in ((-4000, 4000), (366, -392)):
         for _ in range(20):
             send("NotifyPointerMotionRelative", "(dd)", dx / 20, dy / 20)
         time.sleep(0.1)

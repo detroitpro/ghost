@@ -1,0 +1,126 @@
+/// A connection to the X server, over its socket, without a C library. On GNOME and KDE that is XWayland.
+namespace x11
+
+/// Why it doesn't work.
+@derive(Eq, Show)
+pub enum Error {
+    /// `DISPLAY` is unset or names another computer.
+    NoDisplay
+    /// The server can't do something we need.
+    Missing { what: str }
+    /// The server refused something we asked for.
+    Refused { error: x11.wire.ServerError }
+    Broken { what: str }
+}
+
+/// Close it with `close`.
+pub linear struct Line {
+    priv fd: std.os.Fd
+    /// Requests that wait for `flush`.
+    pub tx: std.bytes.Bytes
+    priv rx: std.bytes.Bytes
+    /// Events that came while we waited for a reply.
+    priv events: Vec<Vec<u8>>
+    pub setup: x11.wire.Setup
+}
+
+/// Nobody has to read events. Past this many the oldest go.
+priv const MOST_EVENTS: u64 = 256
+
+priv fn text_of(e: std.sys.IoError) -> str { "${e.kind} ${e.path}" }
+
+priv fn bad(e: x11.wire.Bad) -> Error { .Broken(e.what.clone()) }
+
+priv fn read_exact(fd: std.os.Fd, mut rx: std.bytes.Bytes, n: u64) needs { std.sys.Net } fails { Error } {
+    while rx.len() < n {
+        let got = std.sys.Net.recv_upto(fd, mut rx, n - rx.len()) catch { e => fail .Broken(text_of(e)) }
+        if got == 0 { fail .Broken("the X server closed the connection") }
+    }
+}
+
+priv fn cookie(display: str) -> x11.auth.Cookie needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("XAUTHORITY") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".Xauthority")
+    let file = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return x11.auth.Cookie {} }
+    x11.auth.find(file, display)
+}
+
+priv fn greet(fd: std.os.Fd, c: x11.auth.Cookie) -> x11.wire.Setup needs { std.sys.Net } fails { Error } {
+    let hello = x11.wire.hello(c.name, c.data)
+    std.sys.Net.send(fd, hello.view_of()) catch { e => fail .Broken(text_of(e)) }
+    let head = std.bytes.Bytes.new()
+    read_exact(fd, mut head, 8)?
+    let rest = x11.wire.hello_rest(head.view_of()) catch { e => fail bad(e) }
+    let body = std.bytes.Bytes.with_capacity(rest)
+    read_exact(fd, mut body, rest)?
+    x11.wire.setup(head.view_of(), body.view_of()) catch { e => fail bad(e) }
+}
+
+pub fn Line.open() -> Line needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Error } {
+    let .Some(display) = x11.auth.local_display(std.sys.Env.var("DISPLAY") ?? "") else { fail .NoDisplay }
+    let c = cookie(display)
+    let fd = std.sys.Unix.connect("/tmp/.X11-unix/X$display") catch { e => fail .Broken(text_of(e)) }
+    let setup = greet(fd, c) catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail e
+        },
+    }
+    Line { fd: move fd, tx: std.bytes.Bytes.new(), rx: std.bytes.Bytes.new(), events: [], setup }
+}
+
+/// Everything made on this connection goes with it.
+pub fn Line.close(move l: Line) needs { std.sys.Net } {
+    let Line { fd, tx: _, rx: _, events: _, setup: _ } = move l
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// The number the server gives a name.
+pub fn Line.atom(mut l: Line, name: str) -> u32 needs { std.sys.Net } fails { Error } {
+    x11.wire.intern_atom(mut l.tx, name)
+    std.bytes.load_u32_le(l.reply()?, 8)
+}
+
+pub fn Line.flush(mut l: Line) needs { std.sys.Net } fails { Error } {
+    if l.tx.is_empty() { return }
+    std.sys.Net.send(l.fd, l.tx.view_of()) catch { e => fail .Broken(text_of(e)) }
+    l.tx.clear()
+}
+
+/// Waits until the server has done everything asked so far, and fails if it refused any of it.
+pub fn Line.sync(mut l: Line) needs { std.sys.Net } fails { Error } {
+    x11.wire.get_input_focus(mut l.tx)
+    let _ = l.reply()?
+}
+
+/// Sends what is waiting and returns the next reply.
+pub fn Line.reply(mut l: Line) -> Vec<u8> needs { std.sys.Net } fails { Error } {
+    l.flush()?
+    loop {
+        if l.packet()? { return l.rx.view_of().to_vec() }
+        if l.events.len() == MOST_EVENTS { let _ = l.events.try_remove(0) }
+        l.events.push(l.rx.view_of().to_vec())
+    }
+}
+
+/// Sends what is waiting and returns the next event, however long that takes.
+pub fn Line.event(mut l: Line) -> Vec<u8> needs { std.sys.Net } fails { Error } {
+    l.flush()?
+    if l.events.try_remove(0) is .Some(e) { return e }
+    // A reply here is one nobody waits for.
+    while l.packet()? {}
+    l.rx.view_of().to_vec()
+}
+
+/// Reads one packet into `rx`: true for a reply, false for an event.
+priv fn Line.packet(mut l: Line) -> bool needs { std.sys.Net } fails { Error } {
+    l.rx.clear()
+    read_exact(l.fd, mut l.rx, 32)?
+    match (x11.wire.packet(l.rx.view_of()) catch { e => fail bad(e) }) {
+        .Error(e) => fail .Refused(e),
+        .Event(_) => false,
+        .Reply(more) => {
+            read_exact(l.fd, mut l.rx, 32 + more)?
+            true
+        },
+    }
+}

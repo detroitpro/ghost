@@ -1,0 +1,274 @@
+/// A made-up world for tests: a key pressed by a script, a microphone that hears what the test says, and a clock that
+/// only moves when something takes time. It writes down everything Ghost does.
+namespace ghost
+
+priv struct Script {
+    /// When, in milliseconds, the desktop says the key went down (true) or up.
+    presses: Vec<(u64, bool)> = []
+    escapes: Vec<u64> = []
+    says: str = "hello there"
+    fields: Vec<(u64, Field)> = []
+    broken: Vec<Trouble> = []
+    /// A pause makes Ghost read along, which takes this long.
+    slow_ms: u64 = 0
+}
+
+priv struct Seen {
+    script: Script
+    sent: u64 = 0
+    finger: Finger = Finger {}
+    down_at: u64 = 0
+    open: bool = false
+    quiet: bool = false
+    mood: Mood = .Resting
+    listened: u64 = 0
+    written: Vec<str> = []
+    copied: Vec<str> = []
+    kept: Vec<str> = []
+}
+
+priv service Stage {
+    fn look() -> Seen;
+}
+
+priv fn pass(ms: u64) needs { std.sys.Clock.TestControl } {
+    std.sys.Clock.Test.advance(std.time.Duration { ns: (ms * MS).to_i64() })
+}
+
+priv fn opened(move script: Script) -> Shared<Mutex<Seen>> { Shared.new_mutex<Seen>(Seen { script: move script }) }
+
+priv fn press(seen: Shared<Mutex<Seen>>) -> Option<Press> needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    seen.with_mutex { mut s =>
+        while s.sent < s.script.presses.len() && s.script.presses[s.sent].0 * MS <= now {
+            let (at, down) = s.script.presses[s.sent]
+            s.finger.sent(Press { down, at: at * MS })
+            s.sent += 1
+        }
+        let press = s.finger.next(now)
+        if press is .Some(p) && p.down { s.down_at = p.at }
+        press
+    }
+}
+
+priv layer World(move script: Script): Key, Listener, Screen, Hand, Room, Memory, Face, Stage
+    needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let seen: Shared<Mutex<Seen>> = opened(script)
+    fn look() -> Seen { seen.with_mutex { s => s.clone() } }
+    fn next() -> Option<Press> { press(seen) }
+    fn wait() -> Press {
+        loop {
+            if press(seen) is .Some(p) { return p }
+            pass(10)
+            // Waiting for a press that never comes means a key that no longer works.
+            assert std.sys.Clock.now() < 1_000_000 * MS
+        }
+    }
+    fn escaped() -> bool {
+        let now = std.sys.Clock.now()
+        seen.with_mutex { s =>
+            let any = false
+            for at in s.script.escapes { any = any || (at * MS <= now && at * MS >= s.down_at) }
+            any
+        }
+    }
+    fn start() fails { Trouble } {
+        let broken = seen.with_mutex { mut s =>
+            assert !s.open
+            s.open = !s.script.broken.contains(.NoMicrophone)
+            !s.open
+        }
+        pass(60)
+        if broken { fail .NoMicrophone }
+    }
+    fn listen() fails { Trouble } {
+        let slow = seen.with_mutex { mut s =>
+            assert s.open
+            s.listened += 1
+            if s.listened % 40 == 0 { s.script.slow_ms } else { 0 }
+        }
+        pass(20 + slow)
+        if seen.with_mutex({ s => s.listened == 30 && s.script.broken.contains(.NoModel) }) { fail .NoModel }
+    }
+    fn finish() -> Words fails { Trouble } {
+        pass(300)
+        Words.of(seen.with_mutex { mut s =>
+            assert s.open
+            s.open = false
+            s.script.says.clone()
+        })
+    }
+    fn stop() { seen.with_mutex { mut s => s.open = false } }
+    fn field() -> Field {
+        let now = std.sys.Clock.now() / MS
+        seen.with_mutex { s =>
+            let f = Field { id: "editor", app: "notes" }
+            for (when, field) in s.script.fields { if when <= now { f = field.clone() } }
+            f
+        }
+    }
+    fn write(words: Words) fails { Trouble } {
+        if seen.with_mutex({ s => s.script.broken.contains(.CannotType) }) { fail .CannotType }
+        seen.with_mutex { mut s => s.written.push(words.reveal().to_owned()) }
+    }
+    fn copy(words: Words) fails { Trouble } {
+        if seen.with_mutex({ s => s.script.broken.contains(.CannotCopy) }) { fail .CannotCopy }
+        seen.with_mutex { mut s => s.copied.push(words.reveal().to_owned()) }
+    }
+    fn hush() { seen.with_mutex { mut s => s.quiet = true } }
+    fn unhush() { seen.with_mutex { mut s => s.quiet = false } }
+    fn keep(words: Words, _app: str) { seen.with_mutex { mut s => s.kept.push(words.reveal().to_owned()) } }
+    fn show(mood: Mood) { seen.with_mutex { mut s => s.mood = mood } }
+}
+
+priv fn play() -> (Outcome, Seen) needs { Key, Listener, Screen, Hand, Room, Memory, Face, Stage, std.sys.Clock } {
+    let outcome = once()
+    (outcome, Stage.look())
+}
+
+test "held and let go: the words are written" {
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (2000, false)] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Written(11)
+        assert seen.written == ["hello there"]
+        assert seen.kept == ["hello there"]
+    }
+}
+
+test "a tap listens on until the next press" {
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (120, false), (5000, true), (5080, false)] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Written(11)
+        assert seen.listened > 200
+    }
+}
+
+test "a desktop that repeats the key while it is held doesn't end it" {
+    let presses: Vec<(u64, bool)> = [(0, true)]
+    for i in 0..80u64 {
+        presses.push((500 + i * 30, false))
+        presses.push((502 + i * 30, true))
+    }
+    presses.push((3000, false))
+    provide { std.sys.Clock.Test, World(Script { presses: move presses }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Written(11)
+        assert seen.listened > 140
+    }
+}
+
+test "Escape drops everything" {
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (1500, false)], escapes: [900] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Cancelled
+        assert seen.written.is_empty() && seen.copied.is_empty() && seen.kept.is_empty()
+    }
+}
+
+test "a password field gets nothing, and the microphone stays closed" {
+    let secret = Field { id: "login", secret: true }
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], fields: [(0, secret)] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Secret
+        assert seen.listened == 0
+    }
+}
+
+test "a password field that got the keyboard meanwhile gets nothing either" {
+    let secret = Field { id: "login", secret: true }
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], fields: [(500, secret)] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Secret
+        assert seen.written.is_empty() && seen.copied.is_empty() && seen.kept.is_empty()
+    }
+}
+
+test "in another window the words go to the clipboard" {
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], fields: [(500, Field { id: "chat" })] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Copied(.Moved)
+        assert seen.copied == ["hello there"]
+    }
+}
+
+test "ten minutes is enough" {
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (100, false), (700_000, true), (700_100, false)] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Written(11)
+        assert seen.listened < 30_100
+    }
+}
+
+test "printing what Ghost holds doesn't print the words" {
+    let words = Words.of("my secret plan")
+    assert !"$words".contains("secret")
+    assert words.length() == 14
+}
+
+test "Escape still works while Ghost is writing" {
+    provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], escapes: [1000] }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Cancelled
+        assert seen.written.is_empty() && seen.copied.is_empty() && seen.kept.is_empty()
+    }
+}
+
+test "a tap is a tap, even when Ghost was busy" {
+    let presses: Vec<(u64, bool)> = [(0, true), (850, false), (3000, true), (3100, false), (9000, true), (9900, false)]
+    provide { std.sys.Clock.Test, World(Script { presses: move presses, slow_ms: 900 }) } {
+        assert once() == .Written(11)
+        assert once() == .Written(11)
+        assert Stage.look().written.len() == 2
+    }
+}
+
+/// Any mix of presses, Escape, slow reading, other windows and broken parts, and then one plain dictation. The
+/// promises must hold after each dictation, and the last one must work.
+test "whatever happens, Ghost keeps its promises" (seed: u64, mut t: std.Tape) {
+    let presses: Vec<(u64, bool)> = [(0, true)]
+    let escapes: Vec<u64> = []
+    let fields: Vec<(u64, Field)> = []
+    let at: u64 = 0
+    for _ in 0..t.pick(12) {
+        at += t.pick(4) * t.pick(400) + t.pick(60)
+        match t.pick(9) {
+            0 => escapes.push(at),
+            1 | 2 => fields.push((at, Field { id: "f${t.pick(3)}", secret: t.pick(3) == 0 })),
+            n => presses.push((at, n % 2 == 0)),
+        }
+    }
+    presses.push((at + 2000, false))
+    escapes.push(at + 4000)
+    let last = at + 8000
+    fields.push((last, Field { id: "editor" }))
+    presses.push((last, true))
+    presses.push((last + 1000, false))
+    let broken: Vec<Trouble> = []
+    for trouble in [Trouble.NoMicrophone, .NoModel, .CannotType, .CannotCopy] {
+        if t.pick(6) == 0 { broken.push(trouble) }
+    }
+    let silent = t.pick(5) == 0
+    let works = broken.is_empty() && !silent
+    let script = Script { presses: move presses, escapes: move escapes, fields: move fields, broken: move broken,
+        says: if silent { " " } else { "hello there" }, slow_ms: t.pick(3) * 700 }
+    provide { std.sys.Clock.Test, World(move script) } {
+        let before: u64 = 0
+        loop {
+            let outcome = once()
+            let seen = Stage.look()
+            assert !seen.open
+            assert !seen.quiet
+            assert seen.mood == .Resting
+            let out = seen.written.len() + seen.copied.len() - before
+            before += out
+            assert out == (if outcome is .Written(_) | .Copied(_) { 1 } else { 0 })
+            if seen.down_at >= last * MS {
+                assert !works || outcome == .Written(11)
+                break
+            }
+        }
+        // Nothing that was dropped is kept either.
+        let seen = Stage.look()
+        assert seen.kept.len() <= seen.written.len() + seen.copied.len() || !works
+    }
+}

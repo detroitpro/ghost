@@ -1,0 +1,61 @@
+/// Everything Ghost needs from the world outside, as services. The program gives it the real ones, a test gives it
+/// made-up ones. The signature of a function says which of them it touches.
+namespace ghost
+
+/// The dictation key went down or up, and when.
+@derive(Copy, Eq, Show)
+pub struct Press { pub down: bool, pub at: u64 }
+
+/// Why something outside didn't work.
+@derive(Copy, Eq, Show)
+pub enum Trouble { NoMicrophone, NoModel, CannotType, CannotCopy }
+
+/// The dictation key and Escape. Down and up always take turns: see `Finger`.
+pub service Key {
+    /// The next press that hasn't been looked at, without waiting.
+    fn next() -> Option<Press>;
+    /// The same, but waits for one.
+    fn wait() -> Press;
+    /// Whether Escape was pressed since the dictation key last went down, or Cancel in the tray.
+    fn escaped() -> bool;
+}
+
+/// The microphone and the speech model together. The rest of Ghost never sees sound, only words.
+pub service Listener {
+    fn start() fails { Trouble };
+    /// Listens for about 20 ms, and reads along when there is a pause.
+    fn listen() fails { Trouble };
+    /// Closes the microphone and reads what is left.
+    fn finish() -> Words fails { Trouble };
+    /// Closes the microphone and forgets everything. Does nothing when it is closed.
+    fn stop();
+}
+
+/// The text field that has the keyboard.
+@derive(Eq, Show)
+pub struct Field {
+    pub id: str
+    pub app: str = ""
+    /// For passwords and PINs. Ghost never writes there.
+    pub secret: bool = false
+}
+
+pub service Screen { fn field() -> Field; }
+
+pub service Hand {
+    /// Writes where the cursor is.
+    fn write(words: Words) fails { Trouble };
+    fn copy(words: Words) fails { Trouble };
+}
+
+/// Other sound on this computer, quiet while someone dictates.
+pub service Room { fn hush(); fn unhush(); }
+
+/// Past dictations, when they are kept.
+pub service Memory { fn keep(words: Words, app: str); }
+
+@derive(Copy, Eq, Show)
+pub enum Mood { Resting, Listening, Writing }
+
+/// The bubble and the tray.
+pub service Face { fn show(mood: Mood); }

@@ -1,0 +1,19 @@
+namespace ghost
+
+/// What someone said. Printing it, logging it or turning it into JSON gives `<REDACTED>`, so dictated words can't end
+/// up in a log by accident. Whoever really needs them has to say `reveal`, which is easy to search for.
+@derive(Show)
+pub struct Words { priv inside: std.Redacted<str> }
+
+pub fn Words.of(move said: str) -> Words { Words { inside: std.Redacted.new(move said) } }
+
+pub fn Words.reveal(w: Words) -> view str from { w } { w.inside.expose() }
+
+pub fn Words.is_empty(w: Words) -> bool { w.inside.expose().trim().is_empty() }
+
+/// How many letters, for people who want to know if it worked.
+pub fn Words.length(w: Words) -> u64 {
+    let n: u64 = 0
+    for _ in w.inside.expose().chars() { n += 1 }
+    n
+}

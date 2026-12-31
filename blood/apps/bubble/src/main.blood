@@ -1,5 +1,5 @@
-/// `bubble X Y SECONDS [DX] [solid]`: shows the bubble at X, Y for some seconds, moving DX pixels to
-/// the right. With `solid` it keeps the clicks it gets, instead of letting them through.
+/// `bubble X Y SECONDS [DX] [solid|clear] [WORDS]`: shows the bubble at X, Y for some seconds, moving DX pixels to the
+/// right. With `solid` it keeps the clicks it gets, instead of letting them through.
 namespace bubble
 
 priv fn number(i: u64, fallback: i64) -> i64 needs { std.sys.Env } {
@@ -11,7 +11,7 @@ priv fn number(i: u64, fallback: i64) -> i64 needs { std.sys.Env } {
 priv const FRAME_NS: u64 = 16_666_667
 
 priv fn show() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.Stdio }
-    fails { x11.Error, std.sys.IoError } {
+    fails { x11.Error, std.sys.IoError, text.font.Error, std.Malformed } {
     let x = number(0, 40)
     let y = number(1, 40)
     let seconds = number(2, 4).to_u64()
@@ -19,34 +19,39 @@ priv fn show() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.s
     let o = overlay.Overlay.open(overlay.Options { title: "Ghost bubble", width: look.WIDTH,
         height: look.HEIGHT })?
     defer overlay.Overlay.close(move o)
-    let pixels = std.bytes.Bytes.new()
-    look.frame(.Voice(0.0), look.GREEN, 0.0, 1.0, mut pixels)
+    let on = look.Canvas.new()
+    let letters = look.Letters.new()?
+    let words = std.os.args().get_cloned(5) ?? ""
+    on.draw(mut letters, look.Card { shape: .Voice(0.0), colour: look.GREEN, words: words.clone() }, 0.0, 1.0)
     o.place(x.to_i16(), y.to_i16())?
     if (std.os.args().get_cloned(4) ?? "") == "solid" {
         o.take_clicks([x11.wire.Place { x: 0, y: 0, width: look.WIDTH, height: look.HEIGHT }])?
     }
     o.show()?
-    o.draw(pixels.view_of())?
+    o.draw(on.pixels)?
     o.sync()?
     std.sys.Stdio.write_out("shown ${o.id()}\n")?
     let start = std.sys.Clock.now()
     let frames: u64 = 0
     let worst: u64 = 0
+    let drawing: u64 = 0
     loop {
         let begin = std.sys.Clock.now()
         let gone = begin - start
         if gone >= seconds * 1_000_000_000 { break }
         if dx != 0 { o.place((x + dx * gone.to_i64() / (seconds.to_i64() * 1_000_000_000)).to_i16(), y.to_i16())? }
         let t = (gone / 1_000_000).to_f32() / 1000.0
-        look.frame(.Voice(std.f32.abs(std.f32.sin(t * 5.0))), look.GREEN, t, 1.0, mut pixels)
-        o.draw(pixels.view_of())?
+        let brush = std.sys.Clock.now()
+        on.draw(mut letters, look.Card { shape: .Voice(std.f32.abs(std.f32.sin(t * 5.0))), colour: look.GREEN, words: words.clone() }, t, 1.0)
+        drawing += std.sys.Clock.now() - brush
+        o.draw(on.pixels)?
         o.sync()?
         frames += 1
         let took = std.sys.Clock.now() - begin
         worst = std.num.max(worst, took)
         if took < FRAME_NS { std.sys.Clock.sleep(std.time.Duration { ns: (FRAME_NS - took).to_i64() }) }
     }
-    std.sys.Stdio.write_out("frames $frames worst ${worst / 1000} us\n")?
+    std.sys.Stdio.write_out("frames $frames worst ${worst / 1000} us, drawing ${drawing / std.num.max(frames, 1) / 1000} us each\n")?
 }
 
 pub fn main() -> u8 {
@@ -59,6 +64,8 @@ pub fn main() -> u8 {
             x11.Error.Refused { error } => { std.sys.Stdio.eprintln("bubble: the X server refused request ${error.major}.${error.minor}, code ${error.code}")
                 return 1 },
             x11.Error.Broken { what } => { std.sys.Stdio.eprintln("bubble: $what")
+                return 1 },
+            std.Malformed { .. } | text.font.Error { .. } => { std.sys.Stdio.eprintln("bubble: the font is broken")
                 return 1 },
             std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("bubble: $kind")
                 return 1 },

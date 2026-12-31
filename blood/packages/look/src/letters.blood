@@ -1,0 +1,170 @@
+/// Letters as pixels: outlines from the font, filled here, and kept so that each is filled once.
+namespace look
+
+/// One letter at one size: how much of each pixel it covers, and where that goes, seen from the pen.
+priv struct Glyph { left: i64, top: i64, width: u64, height: u64, advance: f32, cover: Vec<u8> }
+
+pub struct Letters {
+    priv store: text.font.Store
+    priv face: text.font.FaceId
+    priv scratch: text.font.Scratch
+    priv kept: Map<u64, Glyph>
+}
+
+/// Fails only when the font in the program is broken, which a test would notice.
+pub fn Letters.new() -> Letters fails { text.font.Error, std.Malformed } {
+    let store = text.font.Store.new()
+    let face = store.insert(std.enc.base64_decode_vec(std.bytes.of_str(INTER), .Standard)?)?
+    Letters { store: move store, face, scratch: text.font.Scratch.new(), kept: Map.new() }
+}
+
+/// Collects how much each line of an outline adds to the pixels it crosses and to all pixels right of it. Summed up
+/// from left to right that gives the share of each pixel that lies inside.
+priv struct Pen { sums: Vec<f32>, width: u64, height: u64, scale: f32, dx: f32, dy: f32, x: f32, y: f32, from_x: f32, from_y: f32 }
+
+priv fn Pen.add(mut p: Pen, row: u64, column: f32, much: f32) {
+    let at = std.f32.max(column, 0.0).to_u64()
+    if at < p.width { p.sums[row * p.width + at] += much }
+}
+
+/// A line to `x`, `y`, already in pixels.
+priv fn Pen.line(mut p: Pen, x: f32, y: f32) {
+    let (x0, y0) = (p.x, p.y)
+    p.x = x
+    p.y = y
+    if y0 == y { return }
+    let (ax, ay, bx, by, way) = if y0 < y { (x0, y0, x, y, 1.0f32) } else { (x, y, x0, y0, -1.0f32) }
+    let slope = (bx - ax) / (by - ay)
+    let first = std.f32.max(ay, 0.0).to_u64()
+    let last = std.num.min(std.f32.max(std.f32.ceil(by), 0.0).to_u64(), p.height)
+    for row in first..last {
+        let top = std.f32.max(ay, row.to_f32())
+        let bottom = std.f32.min(by, row.to_f32() + 1.0)
+        if bottom <= top { continue }
+        let at_top = ax + (top - ay) * slope
+        let at_bottom = ax + (bottom - ay) * slope
+        let (left, right) = (std.f32.min(at_top, at_bottom), std.f32.max(at_top, at_bottom))
+        // Cut into the columns it crosses. Letters are small, so that is one or two.
+        let from = left
+        let wide = right - left
+        loop {
+            let column = std.f32.floor(from)
+            let to = std.f32.min(right, column + 1.0)
+            let share = if wide > 0.0 { (to - from) / wide } else { 1.0 }
+            let much = way * (bottom - top) * share
+            let middle = (from + to) / 2.0 - column
+            p.add(row, column, much * (1.0 - middle))
+            p.add(row, column + 1.0, much * middle)
+            if to >= right { break }
+            from = to
+        }
+    }
+}
+
+impl text.font.OutlineSink for Pen {
+    fn move_to(mut sink: Pen, x: f32, y: f32) {
+        sink.x = sink.dx + x * sink.scale
+        sink.y = sink.dy - y * sink.scale
+        sink.from_x = sink.x
+        sink.from_y = sink.y
+    }
+    fn line_to(mut sink: Pen, x: f32, y: f32) { sink.line(sink.dx + x * sink.scale, sink.dy - y * sink.scale) }
+    fn quad_to(mut sink: Pen, cx: f32, cy: f32, x: f32, y: f32) {
+        let (ax, ay) = (sink.x, sink.y)
+        let (bx, by) = (sink.dx + cx * sink.scale, sink.dy - cy * sink.scale)
+        let (ex, ey) = (sink.dx + x * sink.scale, sink.dy - y * sink.scale)
+        for i in 1..6u64 {
+            let t = i.to_f32() / 5.0
+            let u = 1.0 - t
+            sink.line(u * u * ax + 2.0 * u * t * bx + t * t * ex, u * u * ay + 2.0 * u * t * by + t * t * ey)
+        }
+    }
+    fn cubic_to(mut sink: Pen, _c1x: f32, _c1y: f32, _c2x: f32, _c2y: f32, x: f32, y: f32) {
+        // This font has none.
+        sink.line(sink.dx + x * sink.scale, sink.dy - y * sink.scale)
+    }
+    fn close(mut sink: Pen) { sink.line(sink.from_x, sink.from_y) }
+}
+
+/// Fills one letter whose pen stands `quarter` quarters of a pixel right of a whole one.
+priv fn Letters.fill(mut l: Letters, sign: u32, size: f32, quarter: u64) -> Glyph {
+    let nothing = Glyph { left: 0, top: 0, width: 0, height: 0, advance: size / 3.0, cover: [] }
+    let .Some(face) = l.store.face(l.face) else { return nothing }
+    let .Some(id) = face.glyph_id(sign) else { return nothing }
+    let scale = size / face.metrics().units_per_em.to_f32()
+    nothing.advance = face.advance_width(id).to_f32() * scale
+    let .Ok(.Some(b)) = try face.glyph_bounds(id) else { return nothing }
+    let shift = quarter.to_f32() / 4.0
+    let left = std.f32.floor(b.x_min.to_f32() * scale + shift)
+    let top = std.f32.floor(-b.y_max.to_f32() * scale)
+    let width = (std.f32.ceil(b.x_max.to_f32() * scale + shift) - left).to_u64() + 2
+    let height = (std.f32.ceil(-b.y_min.to_f32() * scale) - top).to_u64() + 1
+    let pen = Pen { sums: Vec.filled(width * height, 0.0), width, height, scale, dx: shift - left, dy: -top, x: 0.0, y: 0.0,
+        from_x: 0.0, from_y: 0.0 }
+    if (try face.outline_into(id, mut l.scratch, mut pen)) is .Err(_) { return nothing }
+    let cover: Vec<u8> = Vec.with_capacity(width * height)
+    for row in 0..height {
+        let sum: f32 = 0.0
+        for column in 0..width {
+            sum += pen.sums[row * width + column]
+            cover.push((std.f32.clamp(std.f32.abs(sum), 0.0, 1.0) * 255.0 + 0.5).to_u8())
+        }
+    }
+    Glyph { left: left.to_i64(), top: top.to_i64(), width, height, advance: nothing.advance, cover: move cover }
+}
+
+priv fn Letters.key(sign: u32, size: f32, quarter: u64) -> u64 { sign.to_u64() << 16 | (size * 16.0).to_u64() << 2 | quarter }
+
+/// Makes sure a letter is there, and gives how far the pen moves.
+priv fn Letters.want(mut l: Letters, sign: u32, size: f32, quarter: u64) -> f32 {
+    let key = Letters.key(sign, size, quarter)
+    if l.kept.get_view(key) is .Some(g) { return g.advance }
+    let g = l.fill(sign, size, quarter)
+    let advance = g.advance
+    l.kept.insert(key, move g)
+    advance
+}
+
+/// How wide a line is, in pixels.
+pub fn Letters.width(mut l: Letters, line: str, size: f32) -> f32 {
+    let x: f32 = 0.0
+    for sign in line.chars() { x += l.want(sign, size, 0) }
+    x
+}
+
+/// Breaks text into lines of at most `width` pixels, between words. A word that is longer gets a line of its own.
+pub fn Letters.lines(mut l: Letters, text: str, size: f32, width: f32) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && l.width(longer, size) > width {
+            lines.push(line)
+            line = word.clone()
+        } else { line = longer }
+    }
+    if !line.is_empty() { lines.push(line) }
+    lines
+}
+
+/// Draws a line with its left end at `x` and the letters standing on `y`.
+pub fn Letters.draw(mut l: Letters, mut on: Canvas, line: str, x: f32, y: i64, size: f32, colour: Light, strength: f32) {
+    let pen = x
+    for sign in line.chars() {
+        let whole = std.f32.floor(pen)
+        let quarter = std.num.min(((pen - whole) * 4.0).to_u64(), 3)
+        let advance = l.want(sign, size, quarter)
+        if l.kept.get_view(Letters.key(sign, size, quarter)) is .Some(g) {
+            for row in 0..g.height {
+                for column in 0..g.width {
+                    let cover = g.cover[row * g.width + column]
+                    if cover != 0 {
+                        on.over(whole.to_i64() + g.left + column.to_i64(), y + g.top + row.to_i64(), colour, cover.to_f32() / 255.0 * strength)
+                    }
+                }
+            }
+        }
+        pen += advance
+    }
+}

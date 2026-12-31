@@ -39,7 +39,6 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
         provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(w), Cancel(w), Ear(w), Quiet(w), Paper(w), Bubble(w), Forget } {
             loop {
                 let outcome = ghost.once()
-                std.sys.Stdio.eprintln("$outcome")
                 if outcome == .Failed(.NoKey) || lines.with_mutex({ l => l.broken }) { break }
             }
         }

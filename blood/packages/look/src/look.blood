@@ -1,17 +1,26 @@
-/// The bubble as pixels. Pure, so a test can look at it.
+/// The bubble as pixels: a small dark pill, or a card when there is something to read. Pure, so a test can look at it.
 namespace look
 
-pub const WIDTH: u16 = 132
-pub const HEIGHT: u16 = 56
-priv const EDGE: f32 = 12.0
+/// The picture. The card is smaller and sits at one side of it, so it can grow without the window moving.
+pub const WIDTH: u16 = 440
+pub const HEIGHT: u16 = 105
+/// The room for the glow around the card.
+pub const EDGE: i64 = 12
+priv const PAD: f32 = 14.0
+priv const SIZE: f32 = 13.5
+priv const LINE: i64 = 19
+priv const MOST_LINES: u64 = 3
 priv const BARS: [f32; 5] = [0.55, 0.85, 1.0, 0.78, 0.5]
 
 @derive(Copy)
 pub struct Light { pub r: f32, pub g: f32, pub b: f32 }
 
-/// Ghost's colours: listening is #4dffb8, writing is #a98bff.
+/// Ghost's colours: listening is #4dffb8, writing #a98bff, done #5fe3ff. Words are #e8edf5 on night, #05060a.
 pub const GREEN: Light = Light { r: 0.302, g: 1.0, b: 0.722 }
 pub const VIOLET: Light = Light { r: 0.663, g: 0.545, b: 1.0 }
+pub const CYAN: Light = Light { r: 0.373, g: 0.89, b: 1.0 }
+priv const INK: Light = Light { r: 0.91, g: 0.929, b: 0.961 }
+priv const NIGHT: Light = Light { r: 0.02, g: 0.024, b: 0.039 }
 
 @derive(Copy)
 pub enum Shape {
@@ -19,62 +28,117 @@ pub enum Shape {
     Voice { level: f32 }
     /// Dots that take turns, while Ghost works.
     Busy
+    /// One dot, next to a message.
+    Still
 }
 
-/// How far `x`, `y` lies inside a pill of `w` by `h` with its corner at `left`, `top`. Negative outside.
-priv fn depth(x: f32, y: f32, left: f32, top: f32, w: f32, h: f32) -> f32 {
-    let r = std.f32.min(w, h) / 2.0
-    let dx = std.f32.max(std.f32.abs(x - left - w / 2.0) - (w / 2.0 - r), 0.0)
-    let dy = std.f32.max(std.f32.abs(y - top - h / 2.0) - (h / 2.0 - r), 0.0)
-    r - std.f32.sqrt(dx * dx + dy * dy)
+/// Which end of the picture the card sits at, so that it stays at the cursor when it grows.
+@derive(Copy, Eq, Show)
+pub enum Side { Start, Middle, End }
+
+pub struct Card {
+    pub shape: Shape
+    pub colour: Light
+    /// Live words or a message. The end of it when it is long.
+    pub words: str = ""
+    pub across: Side = .Start
+    pub down: Side = .Start
 }
 
-/// How much of the pixel at `x`, `y` lies inside that pill.
-priv fn inside(x: f32, y: f32, left: f32, top: f32, w: f32, h: f32) -> f32 {
-    std.f32.clamp(depth(x, y, left, top, w, h) + 0.5, 0.0, 1.0)
+/// 4 bytes for each pixel: blue, green, red and alpha, with the colours already multiplied by alpha.
+pub struct Canvas { pub pixels: Vec<u8>, priv width: i64, priv height: i64 }
+
+pub fn Canvas.new() -> Canvas {
+    Canvas { pixels: Vec.filled(WIDTH.to_u64() * HEIGHT.to_u64() * 4, 0), width: WIDTH.to_i64(), height: HEIGHT.to_i64() }
 }
 
-priv fn byte(v: f32) -> u8 { std.f32.clamp(v * 255.0 + 0.5, 0.0, 255.0).to_u8() }
+priv fn byte(v: f32) -> u8 { std.f32.clamp(v + 0.5, 0.0, 255.0).to_u8() }
 
-/// The height of each bar or dot at time `t`.
-priv fn heights(shape: Shape, t: f32) -> [f32; 5] {
-    let out: [f32; 5] = [0.0; 5]
-    for i in 0..5u64 {
-        out[i] = match shape {
-            .Voice(level) => 5.0 + 17.0 * std.f32.clamp(level * BARS[i], 0.0, 1.0),
-            .Busy => 5.0 + 4.0 * std.f32.max(std.f32.sin(t * 6.0 - i.to_f32() * 0.8), 0.0),
+/// Lays a colour over one pixel. Outside the picture it does nothing.
+pub fn Canvas.over(mut on: Canvas, x: i64, y: i64, colour: Light, alpha: f32) {
+    if x < 0 || y < 0 || x >= on.width || y >= on.height { return }
+    let at = (y * on.width + x).to_u64() * 4
+    let rest = 1.0 - alpha
+    on.pixels[at] = byte(on.pixels[at].to_f32() * rest + colour.b * alpha * 255.0)
+    on.pixels[at + 1] = byte(on.pixels[at + 1].to_f32() * rest + colour.g * alpha * 255.0)
+    on.pixels[at + 2] = byte(on.pixels[at + 2].to_f32() * rest + colour.r * alpha * 255.0)
+    on.pixels[at + 3] = byte(on.pixels[at + 3].to_f32() * rest + alpha * 255.0)
+}
+
+@derive(Copy)
+priv struct Box { left: f32, top: f32, width: f32, height: f32 }
+
+/// How far a point lies inside a box with corners of radius `r`. Negative outside.
+priv fn depth(x: f32, y: f32, b: Box, r: f32) -> f32 {
+    let dx = std.f32.abs(x - b.left - b.width / 2.0) - (b.width / 2.0 - r)
+    let dy = std.f32.abs(y - b.top - b.height / 2.0) - (b.height / 2.0 - r)
+    let (ox, oy) = (std.f32.max(dx, 0.0), std.f32.max(dy, 0.0))
+    r - std.f32.sqrt(ox * ox + oy * oy) - std.f32.min(std.f32.max(dx, dy), 0.0)
+}
+
+/// Fills a box with round corners, over what is there.
+priv fn Canvas.round(mut on: Canvas, b: Box, r: f32, colour: Light, alpha: f32) {
+    for y in std.f32.floor(b.top).to_i64()..std.f32.ceil(b.top + b.height).to_i64() {
+        for x in std.f32.floor(b.left).to_i64()..std.f32.ceil(b.left + b.width).to_i64() {
+            let cover = std.f32.clamp(depth(x.to_f32() + 0.5, y.to_f32() + 0.5, b, r) + 0.5, 0.0, 1.0)
+            if cover > 0.0 { on.over(x, y, colour, cover * alpha) }
         }
     }
-    out
 }
 
-/// One picture at time `t` in seconds, `there` of it (0 to 1): a dark pill, a soft glow around it, and what Ghost is doing.
-pub fn frame(shape: Shape, colour: Light, t: f32, there: f32, mut out: std.bytes.Bytes) {
-    out.clear()
-    let w = WIDTH.to_f32() - EDGE * 2.0
-    let h = HEIGHT.to_f32() - EDGE * 2.0
-    let tall = heights(shape, t)
-    let first = WIDTH.to_f32() / 2.0 - 5.0 * 9.0 / 2.0 + 2.0
-    for yi in 0..HEIGHT {
-        for xi in 0..WIDTH {
-            let x = xi.to_f32() + 0.5
-            let y = yi.to_f32() + 0.5
-            let pill = inside(x, y, EDGE, EDGE, w, h)
-            // Strongest at the edge, and gone where the picture ends.
-            let near = std.f32.clamp(1.0 + depth(x, y, EDGE, EDGE, w, h) / EDGE, 0.0, 1.0)
-            let glow = near * near * (1.0 - pill) * 0.45
-            let bar: f32 = 0.0
-            for i in 0..5u64 {
-                bar = std.f32.max(bar, inside(x, y, first + i.to_f32() * 9.0, HEIGHT.to_f32() / 2.0 - tall[i] / 2.0, 5.0, tall[i]))
-            }
-            // The colour over Ghost's night ground, #05060a.
-            let light = bar * pill
-            let dark = pill * (1.0 - light)
-            let a = (dark * 0.94 + light + glow) * there
-            out.push_byte(byte(std.f32.min((dark * 0.039 + (light + glow) * colour.b) * there, a)))
-            out.push_byte(byte(std.f32.min((dark * 0.024 + (light + glow) * colour.g) * there, a)))
-            out.push_byte(byte(std.f32.min((dark * 0.02 + (light + glow) * colour.r) * there, a)))
-            out.push_byte(byte(a))
+priv fn along(side: Side, all: f32, part: f32) -> f32 {
+    let edge = EDGE.to_f32()
+    match side { .Start => edge, .Middle => std.f32.floor((all - part) / 2.0), .End => all - edge - part }
+}
+
+/// Draws the card at time `t` in seconds, with `there` (0 to 1) of its strength.
+pub fn Canvas.draw(mut on: Canvas, mut l: Letters, c: Card, t: f32, there: f32) {
+    for i in 0..on.pixels.len() { on.pixels[i] = 0 }
+    if there <= 0.0 { return }
+    let lead: f32 = if c.shape is .Still { 7.0 } else { 41.0 }
+    let room = WIDTH.to_f32() - (EDGE * 2).to_f32() - PAD * 2.0 - lead - 11.0
+    let lines = l.lines(c.words, SIZE, room)
+    let cut = lines.len() > MOST_LINES
+    if cut { lines.drop_front(lines.len() - MOST_LINES) }
+    let widest: f32 = 0.0
+    for line in lines { widest = std.f32.max(widest, l.width(line, SIZE)) }
+    let rows = std.num.max(lines.len(), 1).to_i64()
+    let width = if lines.is_empty() { 108.0f32 } else { std.f32.ceil(PAD * 2.0 + lead + 11.0 + widest) }
+    let height = (rows * LINE).to_f32() + 13.0
+    let card = Box { left: along(c.across, WIDTH.to_f32(), width), top: along(c.down, HEIGHT.to_f32(), height), width, height }
+    on.glow(card, c.colour)
+    on.round(card, 16.0, NIGHT, 0.94)
+    let middle = card.top + 16.0
+    let start = if lines.is_empty() { card.left + (width - 41.0) / 2.0 } else { card.left + PAD }
+    match c.shape {
+        .Still => on.round(Box { left: start, top: middle - 3.5, width: 7.0, height: 7.0 }, 3.5, c.colour, 1.0),
+        _ => on.bars(c.shape, c.colour, start, middle, t),
+    }
+    for i in 0..lines.len() {
+        let y = card.top.to_i64() + 21 + i.to_i64() * LINE
+        // The first of three lines is fainter when there was more before it.
+        l.draw(mut on, lines[i], card.left + PAD + lead + 11.0, y, SIZE, INK, if cut && i == 0 { 0.45 } else { 0.96 })
+    }
+    if there < 1.0 { for i in 0..on.pixels.len() { on.pixels[i] = byte(on.pixels[i].to_f32() * there) } }
+}
+
+/// The soft light around the card: strongest at its edge, and gone where the picture ends.
+priv fn Canvas.glow(mut on: Canvas, card: Box, colour: Light) {
+    let edge = EDGE.to_f32()
+    for y in (card.top - edge).to_i64()..(card.top + card.height + edge).to_i64() {
+        for x in (card.left - edge).to_i64()..(card.left + card.width + edge).to_i64() {
+            let near = std.f32.clamp(1.0 + depth(x.to_f32() + 0.5, y.to_f32() + 0.5, card, 16.0) / edge, 0.0, 1.0)
+            if near < 1.0 && near > 0.0 { on.over(x, y, colour, near * near * 0.45) }
         }
+    }
+}
+
+priv fn Canvas.bars(mut on: Canvas, shape: Shape, colour: Light, left: f32, middle: f32, t: f32) {
+    for i in 0..5u64 {
+        let tall = match shape {
+            .Voice(level) => 5.0 + 17.0 * std.f32.clamp(level * BARS[i], 0.0, 1.0),
+            _ => 5.0 + 4.0 * std.f32.max(std.f32.sin(t * 6.0 - i.to_f32() * 0.8), 0.0),
+        }
+        on.round(Box { left: left + i.to_f32() * 9.0, top: middle - tall / 2.0, width: 5.0, height: tall }, 2.5, colour, 1.0)
     }
 }

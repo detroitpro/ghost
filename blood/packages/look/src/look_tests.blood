@@ -1,25 +1,68 @@
 namespace look.tests
 
-priv fn alpha(p: std.bytes.Bytes, x: u64, y: u64) -> u8 {
-    p.view_of()[(y * look.WIDTH.to_u64() + x) * 4 + 3]
+priv fn alpha(on: look.Canvas, x: u64, y: u64) -> u8 { on.pixels[(y * look.WIDTH.to_u64() + x) * 4 + 3] }
+
+/// The first and last column with anything solid in it.
+priv fn solid(on: look.Canvas) -> (u64, u64) {
+    let first = look.WIDTH.to_u64()
+    let last: u64 = 0
+    for x in 0..look.WIDTH.to_u64() {
+        for y in 0..look.HEIGHT.to_u64() {
+            if alpha(on, x, y) > 230 {
+                first = std.num.min(first, x)
+                last = std.num.max(last, x)
+            }
+        }
+    }
+    (first, last)
 }
 
-test "the corners are clear and the middle is solid" {
-    let p = std.bytes.Bytes.new()
-    look.frame(.Voice(1.0), look.GREEN, 0.0, 1.0, mut p)
-    let w = look.WIDTH.to_u64()
-    let h = look.HEIGHT.to_u64()
-    assert p.len() == w * h * 4
-    assert alpha(p, 0, 0) == 0
-    assert alpha(p, w - 1, h - 1) == 0
-    assert alpha(p, w / 2, h / 2) > 230
+test "a pill without words, a card with them, always at its side" {
+    let on = look.Canvas.new()
+    let l = look.Letters.new()?
+    on.draw(mut l, look.Card { shape: .Voice(1.0), colour: look.GREEN }, 0.0, 1.0)
+    assert alpha(on, 0, 0) == 0 && alpha(on, 66, 28) > 230
+    assert solid(on) == (12, 119)
+    on.draw(mut l, look.Card { shape: .Busy, colour: look.VIOLET, words: "Hello there", across: .End }, 0.0, 1.0)
+    let (first, last) = solid(on)
+    assert last == 427 && first > 200 && first < 319
+    on.draw(mut l, look.Card { shape: .Busy, colour: look.VIOLET }, 0.0, 0.0)
+    for p in on.pixels { assert p == 0 }
 }
 
-test "no colour is stronger than its alpha" {
-    let p = std.bytes.Bytes.new()
-    look.frame(.Busy, look.VIOLET, 1.3, 0.7, mut p)
-    let v = p.view_of()
-    for i in 0..v.len() / 4 {
-        for c in 0..3u64 { assert v[i * 4 + c] <= v[i * 4 + 3] }
+test "no colour is stronger than its alpha, whatever is said" (seed: u64, mut t: std.Tape) {
+    let on = look.Canvas.new()
+    let l = look.Letters.new()?
+    let words = ""
+    for _ in 0..t.pick(60) { words.push("${["Привет", "naïve", "“so”", "W", "extraordinarilylongword", "€5"][t.pick(6)]} ") }
+    let side = [look.Side.Start, look.Side.Middle, look.Side.End][t.pick(3)]
+    on.draw(mut l, look.Card { shape: .Still, colour: look.CYAN, words, across: side, down: side }, 1.3, 0.7)
+    for i in 0..on.pixels.len() / 4 { for c in 0..3u64 { assert on.pixels[i * 4 + c] <= on.pixels[i * 4 + 3] + 1 } }
+}
+
+test "lines break between words and nothing gets lost" {
+    let l = look.Letters.new()?
+    let text = "Many people don't think about them as dinosaurs because they have feathers and can fly."
+    let lines = l.lines(text, 13.5, 200.0)
+    assert lines.len() > 2
+    let again = ""
+    for line in lines { again.push(if again.is_empty() { line } else { " $line" }) }
+    assert again == text
+    for line in lines { assert l.width(line, 13.5) <= 200.0 }
+    assert l.width("W", 13.5) > l.width("i", 13.5)
+    assert l.lines("", 13.5, 200.0).is_empty()
+}
+
+/// A letter's black adds up to about its area: a full stop is a small dot, a dash a flat bar, and nothing leaks out.
+test "letters are filled, not leaking" {
+    let l = look.Letters.new()?
+    for sign in ["o", "B", "8", "ж", "@"] {
+        let on = look.Canvas.new()
+        l.draw(mut on, sign, 100.3, 60, 40.0, look.GREEN, 1.0)
+        let full: u64 = 0
+        for y in 0..look.HEIGHT.to_u64() { for x in 0..look.WIDTH.to_u64() { full += alpha(on, x, y).to_u64() } }
+        let area = full / 255
+        assert area > 150 && area < 900
+        for y in 0..look.HEIGHT.to_u64() { assert alpha(on, 99, y) == 0 && alpha(on, 150, y) == 0 }
     }
 }

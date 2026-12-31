@@ -37,6 +37,7 @@ priv struct Seen {
     written: Vec<str> = []
     copied: Vec<str> = []
     kept: Vec<str> = []
+    told: Vec<Outcome> = []
 }
 
 priv service Stage {
@@ -174,6 +175,13 @@ priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, R
     fn unhush() { seen.with_mutex { mut s => s.quiet = false } }
     fn keep(words: Words, _app: str) { seen.with_mutex { mut s => s.kept.push(words.reveal().to_owned()) } }
     fn show(mood: Mood) { seen.with_mutex { mut s => s.mood = mood } }
+    fn tell(outcome: Outcome) {
+        seen.with_mutex { mut s =>
+            // First everything is put back, then it is told.
+            assert s.mood == .Resting && !s.open && !s.quiet && s.escape.is_none()
+            s.told.push(outcome)
+        }
+    }
 }
 
 priv fn play() -> (Outcome, Seen) needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, Stage, std.sys.Clock } {
@@ -360,6 +368,7 @@ test "whatever happens, Ghost keeps its promises" (seed: u64, mut t: std.Tape) {
             assert !seen.keys
             assert seen.escape.is_none()
             assert seen.mood == .Resting
+            assert seen.told[seen.told.len() - 1] == outcome
             let out = seen.written.len() + seen.copied.len() - before
             before += out
             assert out == (if outcome is .Written(_) | .Copied(_) { 1 } else { 0 }) || outcome == .Copied(.Halfway)

@@ -80,4 +80,8 @@ pub service Memory { fn keep(words: Words, app: str); }
 pub enum Mood { Resting, Listening, Writing }
 
 /// The bubble and the tray.
-pub service Face { fn show(mood: Mood); }
+pub service Face {
+    fn show(mood: Mood);
+    /// How a dictation ended. It rests by then.
+    fn tell(outcome: Outcome);
+}

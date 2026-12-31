@@ -24,8 +24,8 @@ NOW = dt.datetime(2026, 11, 13, 12, 0, tzinfo=dt.UTC)
 
 def bundle(tmp: Path, version: str = "2026.11.1") -> Path:
     for name in (
-        f"heka-ghost-desktop_{version}_amd64.AppImage",
-        f"heka-ghost-desktop_{version}_amd64.deb",
+        f"blood-ghost_{version}_amd64.AppImage",
+        f"blood-ghost_{version}_amd64.deb",
     ):
         (tmp / name).write_bytes(b"x")
         (tmp / f"{name}.sig").write_text(f"sig-of-{name}\n")
@@ -37,17 +37,17 @@ def test_every_kind_the_updater_looks_up_is_there_with_its_signature(tmp_path: P
     assert m["version"] == "2026.11.1"
     assert m["pub_date"] == "2026-11-13T12:00:00Z"
     app = m["platforms"]["linux-x86_64-appimage"]
-    assert app["url"] == f"{BASE}/heka-ghost-desktop_2026.11.1_amd64.AppImage"
-    assert app["signature"] == "sig-of-heka-ghost-desktop_2026.11.1_amd64.AppImage"
+    assert app["url"] == f"{BASE}/blood-ghost_2026.11.1_amd64.AppImage"
+    assert app["signature"] == "sig-of-blood-ghost_2026.11.1_amd64.AppImage"
     deb = m["platforms"]["linux-x86_64-deb"]
-    assert deb["url"] == f"{BASE}/heka-ghost-desktop_2026.11.1_amd64.deb"
+    assert deb["url"] == f"{BASE}/blood-ghost_2026.11.1_amd64.deb"
     # The plain entry, for an install the updater cannot name, is the AppImage.
     assert m["platforms"]["linux-x86_64"] == app
 
 
 def test_a_missing_signature_refuses(tmp_path: Path) -> None:
     bundle(tmp_path)
-    (tmp_path / "heka-ghost-desktop_2026.11.1_amd64.deb.sig").unlink()
+    (tmp_path / "blood-ghost_2026.11.1_amd64.deb.sig").unlink()
     with pytest.raises(rm.ManifestError, match="no signature"):
         rm.manifest(tmp_path, "2026.11.1", BASE, "", NOW)
 

@@ -2,12 +2,12 @@ namespace linux
 
 /// Dictate anywhere: hold the key, talk, let go. The words appear where your cursor is.
 @derive(cli.Command)
-@cli.Command(name: "ghost")
+@cli.Command(name: "blood-ghost")
 pub enum Do {
-    /// Wait for the key and dictate. This is what `ghost` alone does.
+    /// Wait for the key and dictate. This is what `blood-ghost` alone does.
     @cli.Command(root: true)
     Listen { options: Options }
-    /// Look up past dictations: `ghost history plan` finds those with "plan" in them.
+    /// Look up past dictations: `blood-ghost history plan` finds those with "plan" in them.
     History {
         @cli.Command(positional: true, help: "Words to look for. The newest come last")
         words: Vec<str>,
@@ -23,7 +23,7 @@ pub enum Do {
     }
     /// Which Ghost this is.
     Version
-    /// What `ghost update` runs as root: checks the signature of a package and installs it.
+    /// What `blood-ghost update` runs as root: checks the signature of a package and installs it.
     Install {
         @cli.Command(positional: true, help: "The package")
         file: str,

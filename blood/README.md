@@ -37,8 +37,8 @@ blood run desk.main                     # what this desktop offers
 apps/dbus_try/test.sh                   # tries `dbus` against GLib, on a bus of its own
 blood run mic_try.main -- listen 2      # how fast the microphone starts, and how loud it is
 apps/mic_try/test.sh                    # tries `pulse` on a sound server of its own
-apps/read_try/test.sh                   # reads a recording; gets the model (33 MB) the first time
-blood run --release hear.main -- ~/.cache/ghost/blood/en-ru-uk.tzf 5    # say something
+apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time
+m=~/.cache/ghost/blood; blood run --release hear.main -- $m/en-ru-uk.tzf $m/silero_vad.onnx 10    # say something
 ```
 
 CI runs all of it except the GNOME test. That one needs GNOME Shell, so run it yourself after changing `overlay`.

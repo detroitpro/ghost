@@ -1,5 +1,5 @@
-/// `hear MODEL.tzf SECONDS [MICROPHONE [CHANNEL]]`: listens for some seconds, then prints what was said.
-/// Nothing is saved.
+/// `hear MODEL.tzf VOICE.onnx SECONDS [MICROPHONE [CHANNEL]]`: listens for some seconds and prints what was said,
+/// long stretches already while you talk. Nothing is saved.
 namespace hear
 
 priv const MS: u64 = 1_000_000
@@ -7,27 +7,33 @@ priv const MS: u64 = 1_000_000
 priv fn number(s: str, fallback: u64) -> u64 { std.num.parse_u64(s) catch { std.Malformed { .. } | std.Overflow { .. } => fallback } }
 
 priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
-    fails { pulse.Error, tinyasr.TzfError, std.sys.IoError } {
+    fails { pulse.Error, tinyasr.TzfError, tinyasr.VadError, std.sys.IoError } {
     let args = std.os.args()
     let m = tinyasr.Model.load(std.sys.Fs.read(args.get_cloned(0) ?? "")?)?
+    let v = tinyasr.Vad.load(std.sys.Fs.read(args.get_cloned(1) ?? "")?)?
     let s = pulse.Sound.open("Ghost")?
     defer pulse.Sound.close(move s)
-    let channel: Option<u8> = if args.len() > 3 { .Some(number(args[3], 0).to_u8()) } else { .None }
-    s.listen(pulse.Listen { from: args.get_cloned(2) ?? "", channel })?
+    let channel: Option<u8> = if args.len() > 4 { .Some(number(args[4], 0).to_u8()) } else { .None }
+    s.listen(pulse.Listen { from: args.get_cloned(3) ?? "", channel })?
     std.sys.Stdio.eprintln("listening")
-    let sound: Vec<f32> = []
+    let d = tinyasr.Dictation.new()
+    let shown: u64 = 0
     let frame: Vec<i16> = []
-    let frames = number(args.get_cloned(1) ?? "", 5) * 50
+    let frames = number(args.get_cloned(2) ?? "", 5) * 50
     for _ in 0..frames {
+        // While a stretch is read, the sound server keeps what is said.
         if !s.hear(mut frame, 3000 * MS)? { break }
-        for x in frame { sound.push(x.to_f32() / 32768.0) }
+        d.add(v, [x.to_f32() / 32768.0 for x in frame])
+        if d.read_ready(m) {
+            std.sys.Stdio.write_out(d.text[shown..d.text.len()])?
+            shown = d.text.len()
+        }
     }
     s.stop()?
     let begin = std.sys.Clock.now()
-    let spent = tinyasr.Spent {}
-    let text = m.read(sound, mut spent)
-    std.sys.Stdio.eprintln("read in ${(std.sys.Clock.now() - begin) / MS} ms")
-    std.sys.Stdio.write_out("$text\n")?
+    let text = d.finish(m)
+    std.sys.Stdio.write_out("${text[shown..text.len()]}\n")?
+    std.sys.Stdio.eprintln("the rest took ${(std.sys.Clock.now() - begin) / MS} ms")
 }
 
 pub fn main() -> u8 {
@@ -38,6 +44,8 @@ pub fn main() -> u8 {
             pulse.Error.Broken { what } => { std.sys.Stdio.eprintln("hear: $what")
                 return 1 },
             pulse.Error.NoServer | pulse.Error.Gone | pulse.Error.TimedOut => { std.sys.Stdio.eprintln("hear: no sound")
+                return 1 },
+            tinyasr.VadError { message } => { std.sys.Stdio.eprintln("hear: $message")
                 return 1 },
             tinyasr.TzfError { message } => { std.sys.Stdio.eprintln("hear: $message")
                 return 1 },

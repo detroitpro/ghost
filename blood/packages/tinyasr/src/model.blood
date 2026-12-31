@@ -36,5 +36,6 @@ pub fn Model.read(m: Model, sound: [f32], mut spent: Spent) -> str needs { std.t
     let ids: Vec<u64> = []
     for h in m.speller.search(enc, te, 4) { ids.push(h.id) }
     spent = Spent { features: ready - begin, encoder: heard - ready, words: std.perf.now_ns() - heard }
-    std.text.join(words_of(m.pieces, ids), " ")
+    // A model for several languages also knows their quotation marks. English has its own.
+    std.text.join(words_of(m.pieces, ids), " ").replace("«", "\"").replace("»", "\"")
 }

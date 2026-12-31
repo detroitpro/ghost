@@ -7,6 +7,7 @@ priv struct Script {
     presses: Vec<(u64, bool)> = []
     escapes: Vec<u64> = []
     says: str = "hello there"
+    taste: Taste = Taste {}
     fields: Vec<(u64, Field)> = []
     /// Without the helper everything is typed key by key, after a question that takes this long.
     helper: bool = true
@@ -70,7 +71,7 @@ priv fn keyboard_at(script: Script, now: u64) -> Field {
     field
 }
 
-priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, Stage
+priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, Room, Memory, Tastes, Face, Stage
     needs { std.sys.Clock, std.sys.Clock.TestControl } {
     let seen: Shared<Mutex<Seen>> = opened(script)
     fn look() -> Seen { seen.with_mutex { s => s.clone() } }
@@ -173,6 +174,7 @@ priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, R
     }
     fn hush() { seen.with_mutex { mut s => s.quiet = true } }
     fn unhush() { seen.with_mutex { mut s => s.quiet = false } }
+    fn now() -> Taste { seen.with_mutex { s => s.script.taste.clone() } }
     fn keep(words: Words, _app: str) { seen.with_mutex { mut s => s.kept.push(words.reveal().to_owned()) } }
     fn show(mood: Mood) { seen.with_mutex { mut s => s.mood = mood } }
     fn tell(outcome: Outcome) {
@@ -184,7 +186,7 @@ priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, R
     }
 }
 
-priv fn play() -> (Outcome, Seen) needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, Stage, std.sys.Clock } {
+priv fn play() -> (Outcome, Seen) needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Tastes, Face, Stage, std.sys.Clock } {
     let outcome = once()
     (outcome, Stage.look())
 }

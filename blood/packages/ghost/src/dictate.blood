@@ -91,13 +91,13 @@ pub fn Outcome.message(o: Outcome) -> str {
 }
 
 /// Waits for the key, takes one dictation, and says how it ended.
-pub fn once() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, std.sys.Clock } {
+pub fn once() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Tastes, Face, std.sys.Clock } {
     let outcome = dictate()
     Face.tell(outcome)
     outcome
 }
 
-priv fn dictate() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, std.sys.Clock } {
+priv fn dictate() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Tastes, Face, std.sys.Clock } {
     let press = Key.wait() catch { trouble => return .Failed(trouble) }
     while !press.down { press = Key.wait() catch { trouble => return .Failed(trouble) } }
     let field = Desk.aim()
@@ -111,8 +111,9 @@ priv fn dictate() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Roo
         Listener.start()?
         if !hear(press.at)? { return .Cancelled }
         Face.show(.Writing)
-        let words = Listener.finish()?
+        let heard = Listener.finish()?
         if Escape.pressed() { return .Cancelled }
+        let words = heard.polish(Tastes.now())
         if words.is_empty() { return .NothingHeard }
         deliver(words, field)
     } catch { trouble => .Failed(trouble) }

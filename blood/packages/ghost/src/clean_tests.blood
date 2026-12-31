@@ -1,0 +1,80 @@
+namespace ghost
+
+/// The examples people ran into with the Rust version. Left is what was heard.
+test "what is heard becomes what is written" {
+    let table: [(str, str); 34] = [
+        ("Um, so I think we should ship.", "So I think we should ship."),
+        ("So, um, I think we should ship.", "So I think we should ship."),
+        ("I was, um, going to say", "I was going to say"),
+        ("I think, uh.", "I think."),
+        ("Done. Uh, next thing.", "Done. Next thing."),
+        ("Hmm. Let me see.", "Let me see."),
+        ("uh hmm um", ""),
+        ("Uhm, erm, the plan", "The plan"),
+        ("We went to the ER today.", "We went to the ER today."),
+        ("UM is a fine school.", "UM is a fine school."),
+        ("Is it ready, er?", "Is it ready?"),
+        ("Um, 5mg daily.", "5mg daily."),
+        ("Uh, \"quoted\" word", "\"Quoted\" word"),
+        ("We finished, uh. next item.", "We finished. Next item."),
+        ("Hummus and umbrellas", "Hummus and umbrellas"),
+        ("I I I think so.", "I think so."),
+        ("I, I, I think so.", "I think so."),
+        ("I , I I think so.", "I think so."),
+        ("The the the cat sat.", "The cat sat."),
+        ("I said that that was fine.", "I said that that was fine."),
+        ("It had had a long day.", "It had had a long day."),
+        ("no no no no.", "no."),
+        ("  Well   um   then  ", "Well then"),
+        ("Um. Okay.", "Okay."),
+        ("Ok , fine", "Ok, fine"),
+        ("wait ...what", "wait ...what"),
+        ("first line\nsecond line", "first line second line"),
+        ("a\r\nb\tc", "a b c"),
+        ("rm -rf\0\u{1b}[31m red", "rm -rf[31m red"),
+        ("one\u{2028}two\u{2029}three", "one two three"),
+        ("bidi \u{202e}evil\u{202c} text", "bidi evil text"),
+        ("del\u{7f}ete", "delete"),
+        ("Эм, привет.", "Привет."),
+        ("", ""),
+    ]
+    for (heard, written) in table { assert Words.of(heard).polish(Taste {}).reveal() == written }
+}
+
+test "pure dictation keeps every um, and still ends no line" {
+    let pure = Taste { keep_fillers: true }
+    assert Words.of("um so I I I think\nwe should uh ship").polish(pure).reveal() == "um so I I I think we should uh ship"
+}
+
+test "names and snippets, whole words only, the longest first" {
+    let taste = Taste {
+        dictionary: [Term { term: "Blood", sounds_like: ["bloot", "a blood"] }, Term { term: "PostgreSQL", sounds_like: ["post gress"] }],
+        snippets: [Snippet { say: "my email", write: "me@example.com" }, Snippet { say: "my work email", write: "me@work.example" },
+            Snippet { say: "sign off", write: "Best regards,\nMe" }, Snippet { say: "cat", write: "feline" },
+            Snippet { say: "fine", write: "no", enabled: false }, Snippet { say: "ping", write: "ping pong" }, Snippet { say: "pong", write: "boom" }],
+    }
+    let table: [(str, str); 7] = [
+        ("I wrote it in bloot with post gress.", "I wrote it in Blood with PostgreSQL."),
+        ("blood and postgresql", "Blood and PostgreSQL"),
+        ("Send to MY WORK EMAIL and my email.", "Send to me@work.example and me@example.com."),
+        ("The cat is in a category, scatter cat!", "The feline is in a category, scatter feline!"),
+        ("Thanks, Sign Off", "Thanks, Best regards,\nMe"),
+        ("ping", "ping pong"),
+        ("That is fine.", "That is fine."),
+    ]
+    for (heard, written) in table { assert Words.of(heard).polish(taste).reveal() == written }
+}
+
+/// Any text at all, with everything someone could have set up.
+test "nothing that ends a line survives, and polishing twice changes nothing" (seed: u64, mut t: std.Tape) {
+    let odd = ["um", "Um,", "uh.", "I", "I,", "that", "\n", "\t", "\0", "\u{1b}[A", "\u{85}", "\u{2028}", "\u{202e}", "ER", ",", "...", "naïve", "Привет", "e\u{301}", " "]
+    let heard = ""
+    for _ in 0..t.pick(40) { heard.push("${odd[t.pick(odd.len())]}${["", " "][t.pick(2)]}") }
+    let once = Words.of(heard).polish(Taste {})
+    for c in once.reveal().chars() { assert c >= ' ' && c != '\u{7f}' && c != '\u{85}' && c != '\u{2028}' && c != '\u{202e}' }
+    assert !once.reveal().contains("  ")
+    assert once.polish(Taste {}).reveal() == once.reveal()
+    let snippets = Taste { snippets: [Snippet { say: "that", write: "a\n\tb\r\n\0c" }] }
+    let lines = Words.of(heard).polish(snippets)
+    for c in lines.reveal().chars() { assert c >= ' ' || c == '\n' || c == '\t' }
+}

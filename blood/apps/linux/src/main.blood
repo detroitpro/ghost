@@ -38,7 +38,7 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
         let quiet = fork { keep_quiet(w) }
         let paper = fork { keep_clipboard(w) }
         let float = fork { float(w) }
-        provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(w), Cancel(w), Ear(w), Quiet(w), Paper(w), Bubble(w), Forget } {
+        provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(w), Cancel(w), Ear(w), Quiet(w), Paper(w), Bubble(w), TasteFile, Forget } {
             loop {
                 let outcome = ghost.once()
                 if outcome == .Failed(.NoKey) || lines.with_mutex({ l => l.broken }) { break }

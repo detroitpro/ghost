@@ -21,7 +21,7 @@ Shell runs only JavaScript.
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
 | `packages/tinyasr` | Speech to text with Telegram's TinyASR models. For any program |
-| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. No settings, history or Tidy yet |
+| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. No settings window, history or Tidy yet |
 | `apps/hear` | The first dictation in Blood: listens for some seconds and prints what was said |
 | `apps/read_try` | Reads recordings with a speech model and says how long it took |
 | `apps/bubble` | Shows the bubble alone. Tries `overlay` |
@@ -53,6 +53,19 @@ m=~/.cache/ghost/blood; blood run --release hear.main -- $m/en-ru-uk.tzf $m/sile
 
 CI runs all of it except the three GNOME tests. They need GNOME Shell, so run them yourself: the bubble's after changing
 `overlay`, the two of `linux` after changing `ghost`, `desktop` or `linux`.
+
+## Names, snippets and "um"
+
+"Um", "uh" and stutters are left out. `~/.config/ghost/taste.json` holds the rest, and a change counts from the next
+dictation on:
+
+```json
+{
+  "dictionary": [{ "term": "PostgreSQL", "sounds_like": ["post gress"] }],
+  "snippets": [{ "say": "my email", "write": "me@example.com" }],
+  "keep_fillers": false
+}
+```
 
 ## Rules
 

@@ -2,12 +2,13 @@
 Package {
     name: "linux"
     entry: "linux.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "clipboard", caps: [.Env, .Fs, .Net] }
         Dep { name: "desktop", caps: [.Clock, .Env, .Net] }
         Dep { name: "dbus", caps: [.Clock, .Env, .Net] }
         Dep { name: "ghost", caps: [] }
+        Dep { name: "history", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "look", caps: [] }
         Dep { name: "text.font", source: .Blood }
         Dep { name: "overlay", caps: [.Env, .Fs, .Net] }

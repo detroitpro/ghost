@@ -1,0 +1,7 @@
+/// Past dictations, in an SQLite file on this computer.
+Package {
+    name: "history"
+    caps: [.Clock, .Fs, .Random, .Stdio]
+    test_caps: [.Env]
+    deps: [Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]
+}

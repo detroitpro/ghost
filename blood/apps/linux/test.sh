@@ -58,6 +58,15 @@ awk '/VmHWM/ { printf "     %d MB of memory at most\n", $2 / 1024 }' "/proc/$gho
 # "dinosaurs" and "can fly" are in the dictionary and the snippets made above.
 want="Many people don't think about them as DINO because they have feathers and can dance."
 if [[ $typed == *"$want"* ]]; then echo "ok   $typed"; else echo "FAIL $typed"; exit 1; fi
+kept=""
+for _ in $(seq 50); do kept=$("$work/ghost" history DANCE feathers 2>/dev/null) && [[ -n $kept ]] && break; sleep 0.1; done
+folder=$HOME/.local/share/ghost/history
+if [[ $kept == *"$want"* && -z $("$work/ghost" history elephant 2>/dev/null) && $(stat -c %a "$folder") == 700 ]]; then
+  echo "ok   it is in the history, for this user alone, and nothing else is"
+else echo "FAIL the history: $kept"; exit 1; fi
+"$work/ghost" history --clear 2>/dev/null
+if grep -rq dance "$folder"; then echo "FAIL a trace is left"; exit 1; fi
+echo "ok   and gone without a trace when told to forget"
 muted no
 echo "ok   the speaker has its sound back"
 heard "no bubble"

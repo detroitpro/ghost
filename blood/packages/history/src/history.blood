@@ -1,0 +1,89 @@
+/// Past dictations: the words, when, and in which app. Never sound, and never anything from a password field, because the
+/// core doesn't hand those over.
+///
+/// The file is opened for each use and closed again. So the program that dictates and the one that looks things up don't
+/// stand in each other's way.
+namespace history
+
+pub enum Error {
+    /// The file can't be used, and why.
+    Broken { what: str }
+}
+
+/// One dictation.
+@derive(Eq, Show)
+pub struct Said {
+    pub id: i64
+    /// Seconds since 1970, in UTC.
+    pub at: i64
+    pub app: str
+    pub words: str
+}
+
+priv const DAY: i64 = 86_400
+
+priv fn broken(e: bsqlite.Error) -> Error { .Broken("$e") }
+
+/// Opens the file in `folder`, and makes both when they aren't there. The folder is for this user alone.
+priv fn open(folder: str) -> bsqlite.Database needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.make_dir_all(std.path.parent(folder) ?? folder) catch { e => fail .Broken("${e.path}: ${e.kind}") }
+    let made = try std.sys.Fs.create_dir_mode(folder, 0o700)
+    if made is .Err(e) && e.kind != .Exists { fail .Broken("$folder: ${e.kind}") }
+    let db = bsqlite.Database.open_rw(std.path.join(folder, "said.db")) catch { e => fail broken(e) }
+    let ready = try db.exec("CREATE TABLE IF NOT EXISTS said (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, app TEXT NOT NULL, words TEXT NOT NULL)")
+    if ready is .Err(e) {
+        bsqlite.Database.close(move db)
+        fail broken(e)
+    }
+    move db
+}
+
+/// Keeps a dictation, and lets go of those older than `days`. With 0 nothing is kept, and what was is gone.
+pub fn keep(folder: str, words: str, app: str, now: i64, days: u32) needs { std.sys.Fs } fails { Error } {
+    let db = open(folder)?
+    defer bsqlite.Database.close(move db)
+    if days > 0 {
+        let values: Vec<bsqlite.OwnedVal> = [.Int(now), .Text(std.bytes.of_str(app)), .Text(std.bytes.of_str(words))]
+        let _ = db.exec_params("INSERT INTO said (at, app, words) VALUES (?, ?, ?)", values) catch { e => fail broken(e) }
+    }
+    drop_older(mut db, now - days.to_i64() * DAY)?
+}
+
+/// What is let go is really gone: the file is written anew without it.
+priv fn drop_older(mut db: bsqlite.Database, than: i64) needs { std.sys.Fs } fails { Error } {
+    let gone = db.exec_params("DELETE FROM said WHERE at <= ?", [.Int(than)]) catch { e => fail broken(e) }
+    if gone > 0 { let _ = db.exec("VACUUM") catch { e => fail broken(e) } }
+}
+
+/// The newest dictations with all of these words in them, in any order and any case. All of them for an empty text.
+pub fn find(folder: str, search: str, most: u64) -> Vec<Said> needs { std.sys.Fs } fails { Error } {
+    let db = open(folder)?
+    defer bsqlite.Database.close(move db)
+    let rows = db.query("SELECT id, at, app, words FROM said ORDER BY at DESC, id DESC") catch { e => fail broken(e) }
+    let wanted = [std.text.lower(w) for w in search.split(" ") if !w.is_empty()]
+    let found: Vec<Said> = []
+    for i in 0..rows.len() {
+        if found.len() == most { break }
+        let said = Said { id: number(rows, i, 0), at: number(rows, i, 1), app: text(rows, i, 2), words: text(rows, i, 3) }
+        let low = std.text.lower(said.words)
+        let all = true
+        for w in wanted { all = all && low.contains(w) }
+        if all { found.push(said) }
+    }
+    found
+}
+
+priv fn number(rows: bsqlite.RowSet, row: u64, column: u64) -> i64 {
+    if rows.cell(row, column) is .Some(v) { v.as_i64() ?? 0 } else { 0 }
+}
+
+priv fn text(rows: bsqlite.RowSet, row: u64, column: u64) -> str {
+    if rows.cell(row, column) is .Some(v) { v.as_str() ?? "" } else { "" }
+}
+
+/// Forgets everything.
+pub fn clear(folder: str) needs { std.sys.Fs } fails { Error } {
+    let db = open(folder)?
+    defer bsqlite.Database.close(move db)
+    drop_older(mut db, std.i64.MAX)?
+}

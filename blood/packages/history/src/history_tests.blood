@@ -1,0 +1,42 @@
+namespace history.tests
+
+priv const DAY: i64 = 86_400
+
+priv fn words(found: Vec<history.Said>) -> Vec<str> { [s.words.clone() for s in found] }
+
+priv fn has(file: [u8], part: [u8]) -> bool {
+    for i in 0..file.len() { if i + part.len() <= file.len() && file[i..i + part.len()] == part { return true } }
+    false
+}
+
+test "keeps, finds, and lets go for real" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ghost-history")?
+        defer dir.close()?
+        let folder = std.path.join(dir.path(), "not/there/history")
+        assert history.find(folder, "", 10)?.is_empty()
+        let now = 1_800_000_000
+        history.keep(folder, "The first secret plan", "notes", now - 9 * DAY, 30)?
+        history.keep(folder, "Привет, Мир", "chat", now - 3 * DAY, 30)?
+        history.keep(folder, "It's a plan; DROP TABLE said; --'", "notes", now, 30)?
+        assert std.sys.Fs.stat(folder)?.mode & 0o777 == 0o700
+        let all = history.find(folder, "", 10)?
+        assert words(all) == ["It's a plan; DROP TABLE said; --'", "Привет, Мир", "The first secret plan"]
+        assert all[0].app == "notes" && all[0].at == now
+        assert words(history.find(folder, "PLAN secret", 10)?) == ["The first secret plan"]
+        assert words(history.find(folder, "мир", 10)?) == ["Привет, Мир"]
+        assert history.find(folder, "", 2)?.len() == 2
+        assert history.find(folder, "nothing like it", 10)?.is_empty()
+        // A week later only what is younger than seven days is left, and the file has no trace of the rest.
+        history.keep(folder, "new", "notes", now + DAY, 7)?
+        assert history.find(folder, "", 10)?.len() == 3
+        let file = std.sys.Fs.read(std.path.join(folder, "said.db"))?
+        assert !has(file, std.bytes.of_str("first secret")) && has(file, std.bytes.of_str("DROP TABLE"))
+        // Keeping nothing forgets what was there.
+        history.keep(folder, "not this", "notes", now + DAY, 0)?
+        assert history.find(folder, "", 10)?.is_empty()
+        history.keep(folder, "again", "notes", now, 7)?
+        history.clear(folder)?
+        assert history.find(folder, "", 10)?.is_empty()
+    }
+}

@@ -3,21 +3,21 @@
 namespace linux
 
 /// Read each time, so a change counts from the next dictation on. A file with a mistake in it is told about and not used.
-pub layer TasteFile: ghost.Tastes needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    fn now() -> ghost.Taste {
-        let home = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".config")
-        let path = std.path.join(home, "ghost/taste.json")
-        let text = std.sys.Fs.read_text(path) catch {
-            std.sys.IoError { kind: .NotFound, .. } => return ghost.Taste {},
-            std.sys.IoError { kind, .. } => {
-                std.sys.Stdio.eprintln("can't read $path: $kind")
-                return ghost.Taste {}
-            },
-            std.Malformed { .. } => "not text",
-        }
-        std.json.decode<ghost.Taste>(text) catch { bad => {
-            std.sys.Stdio.eprintln("a mistake in $path: ${bad.format()}")
-            ghost.Taste {}
-        } }
+pub fn taste() -> ghost.Taste needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let home = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".config")
+    let path = std.path.join(home, "ghost/taste.json")
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return ghost.Taste {},
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("can't read $path: $kind")
+            return ghost.Taste {}
+        },
+        std.Malformed { .. } => "not text",
     }
+    std.json.decode<ghost.Taste>(text) catch { bad => {
+        std.sys.Stdio.eprintln("a mistake in $path: ${bad.format()}")
+        ghost.Taste {}
+    } }
 }
+
+pub layer TasteFile: ghost.Tastes needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { fn now() -> ghost.Taste { taste() } }

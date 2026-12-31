@@ -17,6 +17,7 @@ from stage import (
     focus,
     held,
     helper,
+    log,
     paste,
     said,
     start,
@@ -105,6 +106,8 @@ end, _ = dictate(lambda: tell_fields("restless"))
 there = until(lambda: held()["text"].startswith("Many people"), 2)
 check("a field that announces itself again still gets the words", there, end, held())
 check("from our helper, not typed", len(typing()) == 1, typing())
+why = "announced its text field again" in log.read_text()
+check("and Ghost writes down why it took two tries", why)
 
 focus("password")
 check("the helper knows a password field", helper("Where")["text_input"]["sensitive"])

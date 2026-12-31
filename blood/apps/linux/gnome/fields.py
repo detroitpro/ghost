@@ -34,6 +34,10 @@ def follow(file, _condition):
         if name == "clear":
             for field in fields.values():
                 field.set_text("")
+        elif name == "restless":
+            # The same field announces itself again, as Electron apps do all the time.
+            hints = fields["text"].get_input_hints() ^ Gtk.InputHints.WORD_COMPLETION
+            fields["text"].set_input_hints(hints)
         else:
             fields[name].grab_focus()
             fields[name].get_root().present()

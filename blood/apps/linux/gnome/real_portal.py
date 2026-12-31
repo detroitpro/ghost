@@ -74,10 +74,15 @@ def dictate():
     hold(F7, False)
 
 
+# The bottom of the first screen, where Ghost says what isn't about the text at the cursor.
+BOTTOM = (450, 600, 0)
 ghost = start()
 answer("GNOME asks for the key", (38, 24))
 answer("then for Escape", (38, 24))
-ready = until(lambda: below_cursor(CYAN) > 20 and below_cursor(INK) > 100, 3)
+explained = until(lambda: below_cursor(CYAN, BOTTOM) > 20, 3)
+check("a bubble explains the next question", explained)
+answer("GNOME asks if we may type", (81, 157), (38, 24))
+ready = until(lambda: below_cursor(CYAN, BOTTOM) > 20 and below_cursor(INK, BOTTOM) > 100, 3)
 check("then a bubble says Ghost is ready", ready)
 
 focus("text")
@@ -92,13 +97,15 @@ gone = until(lambda: said()[-1] == "Cancelled", 2)
 hold(F7, False)
 check("a real Escape drops it", gone and not any(texts().values()), said())
 
-# Without the helper when the dictation begins, it has to be typed. Then it may help the test again.
 subprocess.run(["gnome-extensions", "disable", "ghost-desktop@heka.dev"], check=True)
 focus("text", helped=False)
 dictate()
-subprocess.run(["gnome-extensions", "enable", "ghost-desktop@heka.dev"], check=True)
-answer("GNOME asks if we may type", (81, 157), (38, 24))
-check("then it is typed", until(lambda: held()["text"] == SAID, 5), said(), held())
+check(
+    "without the helper it is typed, with no question",
+    until(lambda: held()["text"] == SAID, 5),
+    said(),
+    held(),
+)
 # Ctrl+C, as someone in a terminal would.
 subprocess.run(["pkill", "-INT", "-g", str(ghost.pid)], check=True)
 left = Path.home() / ".local/share/applications"

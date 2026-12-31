@@ -113,9 +113,12 @@ def paste():
 GREEN, CYAN, INK = (77, 255, 184), (95, 227, 255), (224, 229, 237)
 
 
-def below_cursor(colour):
-    """Takes a picture of the desktop, and counts the pixels of a colour below the text cursor."""
-    x, y, high = helper("Where")["caret"]
+def below_cursor(colour, cursor=None):
+    """Takes a picture of the desktop, and counts the pixels of a colour below the text cursor.
+
+    `cursor` is another place to look below.
+    """
+    x, y, high = cursor or helper("Where")["caret"]
     # GNOME takes pictures only for its own programs, so take the name of one.
     name = "org.gnome.SettingsDaemon.MediaKeys"
     Gio.bus_own_name_on_connection(bus, name, 0, None, None)

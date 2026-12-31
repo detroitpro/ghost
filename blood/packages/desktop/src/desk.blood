@@ -3,6 +3,8 @@
 namespace desktop
 
 priv const TYPING: str = "typing"
+/// Kept in place of a permission when the user said no, so that nobody asks again.
+priv const NO: str = "no"
 
 /// The lines to the desktop that are open.
 pub linear struct Lines {
@@ -10,6 +12,8 @@ pub linear struct Lines {
     portal: Portal
     aim: Option<Aim>
     keys: Option<Keyboard>
+    /// The permission to type, for when the keyring can't keep it.
+    typing: Option<std.Redacted<str>>
     /// A line broke. Everything has to be opened again.
     pub broken: bool
 }
@@ -21,13 +25,41 @@ pub fn Lines.open(app: str) -> Lines needs { std.sys.Env, std.sys.Unix, std.sys.
         Portal.close(move portal)
         fail refusal(e)
     } }
-    Lines { session: move session, portal: move portal, aim: .None, keys: .None, broken: false }
+    Lines { session: move session, portal: move portal, aim: .None, keys: .None, typing: .None, broken: false }
 }
 
 pub fn Lines.close(move l: Lines) needs { std.sys.Net, std.sys.Poll } {
-    let Lines { session, portal, aim: _, keys: _, broken: _ } = move l
+    let Lines { session, portal, aim: _, keys: _, typing: _, broken: _ } = move l
     let _ = dbus.Bus.close(move session)
     Portal.close(move portal)
+}
+
+/// Whether the user was asked already if we may type.
+pub fn typing_is_settled() -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let known = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        recall(mut b, TYPING)?
+    }
+    known is .Ok(.Some(_))
+}
+
+/// Asks the user if we may type, and keeps the answer. The desktop has a window for that. Nothing is typed.
+pub fn ask_typing(app: str, lines: std.sync.Shared<std.sync.Mutex<Lines>>)
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let p = Portal.open(app, false)?
+    defer Portal.close(move p)
+    // Asked on a line of its own, so that a dictation can go on meanwhile.
+    let answer = match try p.keyboard(.None) {
+        .Ok(k) => {
+            p.end(k.session)
+            k.again.clone() ?? ""
+        },
+        .Err(.No) => NO,
+        .Err(e) => fail e.clone(),
+    }
+    if answer.is_empty() { return }
+    lines.with_mutex { mut l => l.keep_typing(answer) }
 }
 
 priv fn field(what: Focus, app: str, window: Option<u64>, secret: bool) -> ghost.Field {
@@ -59,16 +91,25 @@ pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
     fn write(words: ghost.Words) -> bool {
         lines.with_mutex { mut l =>
             let .Some(a) = l.aim.take() else { return false }
-            a.has_text_input && (l.heard(try commit(mut l.session, a, words.reveal().to_owned())) ?? false)
+            if !a.has_text_input { return false }
+            if l.heard(try commit(mut l.session, a, words.reveal().to_owned())) ?? false { return true }
+            // The helper lets go at the slightest change, and some apps announce the same field again and again. The rules
+            // were checked a moment ago, so when it is still the same window, aim once more and write.
+            let .Some(b) = l.heard(try aim(mut l.session)) ?? .None else { return false }
+            b.has_text_input && !b.sensitive && b.app() == a.app() && b.window == a.window
+                && (l.heard(try commit(mut l.session, b, words.reveal().to_owned())) ?? false)
         }
     }
     fn open_keys() fails { ghost.Trouble } {
         lines.with_mutex { mut l =>
-            let again = l.heard(try recall(mut l.session, TYPING)) ?? .None
-            let old: Option<str> = if again is .Some(token) { .Some(token.expose().to_owned()) } else { .None }
-            let k = l.portal.keyboard(old) catch { _ => fail .CannotType }
+            let kept: Option<std.Redacted<str>> = l.typing.clone()
+            if kept.is_none() { kept = l.heard(try recall(mut l.session, TYPING)) ?? .None }
+            // Without a permission this would open a window in the middle of a dictation. `ask_typing` does that at the start.
+            let .Some(token) = kept else { fail .CannotType }
+            if token.expose() == NO { fail .CannotType }
+            let k = l.portal.keyboard(.Some(token.expose().to_owned())) catch { _ => fail .CannotType }
             // Each use gives a new token, and the old one is used up.
-            if k.again is .Some(token) { let _ = l.heard(try remember(mut l.session, TYPING, std.Redacted.new(token.clone()))) }
+            if k.again is .Some(next) { l.keep_typing(next) }
             l.keys = .Some(k)
         }
     }
@@ -79,6 +120,12 @@ pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
         }
     }
     fn close_keys() { lines.with_mutex { mut l => if l.keys.take() is .Some(k) { l.portal.end(k.session) } } }
+}
+
+/// Keeps the permission to type, or the no, here and in the keyring.
+priv fn Lines.keep_typing(mut l: Lines, answer: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let _ = std.mem.replace(mut l.typing, .Some(std.Redacted.new(answer.clone())))
+    let _ = l.heard(try remember(mut l.session, TYPING, std.Redacted.new(answer.clone())))
 }
 
 /// What came back, and a note when the line itself is broken.

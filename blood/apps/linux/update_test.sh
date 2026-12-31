@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Updates Ghost for real, but from a made-up GitHub and with a key made for this test. Two parts, side by side:
-# - `ghost update` replaces the package on a clean Debian, through the real pkexec.
+# - `blood-ghost update` replaces the package on a clean Debian, through the real pkexec.
 # - A Ghost that runs notices a new version, asks, takes it, and starts again as the new one.
 # With GHOST=FILE it tests that program and builds none. Needs minisign and Docker, what ./test.sh and ./package.sh need, and the models
 # that apps/read_try/test.sh downloads.
@@ -33,24 +33,24 @@ dpkg -i /work/old/*.deb >/dev/null
 mkdir -p /run/dbus && dbus-daemon --system --fork
 cp -r /work/github /srv/github && chmod -R a+rX /srv/github
 as() { su someone -c "GITHUB=/srv/github $1" >/tmp/said 2>&1; }
-check "it knows its version" "[[ \$(ghost version) == 2026.12.20 ]]"
-check "without the password nothing changes" "! as 'ghost update' && [[ \$(ghost version) == 2026.12.20 ]]"
+check "it knows its version" "[[ \$(blood-ghost version) == 2026.12.20 ]]"
+check "without the password nothing changes" "! as 'blood-ghost update' && [[ \$(blood-ghost version) == 2026.12.20 ]]"
 cat >/etc/polkit-1/rules.d/10-test.rules <<'RULE'
 polkit.addRule(function (action, subject) {
   if (action.id == "dev.heka.ghost.install" && subject.user == "someone") return polkit.Result.YES;
 });
 RULE
 sleep 1
-deb=/srv/github/heka-ghost-desktop_2027.1.0_amd64.deb
+deb=/srv/github/blood-ghost_2027.1.0_amd64.deb
 cp $deb /tmp/good && printf x >>$deb
-check "a package that was changed on the way isn't installed" "! as 'ghost update' && grep -q 'Not safe' /tmp/said && [[ \$(ghost version) == 2026.12.20 ]]"
+check "a package that was changed on the way isn't installed" "! as 'blood-ghost update' && grep -q 'Not safe' /tmp/said && [[ \$(blood-ghost version) == 2026.12.20 ]]"
 cp $deb /home/someone/bad.deb && cp $deb.minisig /home/someone/ && chmod a+r /home/someone/*
-check "root doesn't install it either" "! as 'pkexec /usr/bin/ghost install /home/someone/bad.deb /home/someone/$(basename $deb).minisig' && grep -q 'Not safe' /tmp/said && [[ \$(ghost version) == 2026.12.20 ]]"
+check "root doesn't install it either" "! as 'pkexec /usr/bin/blood-ghost install /home/someone/bad.deb /home/someone/$(basename $deb).minisig' && grep -q 'Not safe' /tmp/said && [[ \$(blood-ghost version) == 2026.12.20 ]]"
 cp /tmp/good $deb
-check "the good one is" "as 'ghost update' && [[ \$(ghost version) == 2027.1.0 ]]"
-check "and then there is nothing newer" "as 'ghost update' && grep -q 'newest Ghost, 2027.1.0' /tmp/said"
+check "the good one is" "as 'blood-ghost update' && [[ \$(blood-ghost version) == 2027.1.0 ]]"
+check "and then there is nothing newer" "as 'blood-ghost update' && grep -q 'newest Ghost, 2027.1.0' /tmp/said"
 cp /tmp/good /home/someone/good.deb && chmod a+r /home/someone/good.deb
-check "the same or an older one can't be put back in by it" "! as 'pkexec /usr/bin/ghost install /home/someone/good.deb /home/someone/$(basename $deb).minisig' && grep -q 'Not safe' /tmp/said"
+check "the same or an older one can't be put back in by it" "! as 'pkexec /usr/bin/blood-ghost install /home/someone/good.deb /home/someone/$(basename $deb).minisig' && grep -q 'Not safe' /tmp/said"
 check "nothing is left lying around" "[[ ! -e /var/cache/ghost-update && ! -e /home/someone/.cache/ghost/update ]]"
 IN
 }

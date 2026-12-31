@@ -2,6 +2,10 @@
 
 **It needs GNOME 48 or newer, or KDE Plasma.** On Ubuntu 24.04 with its own GNOME 46, stay with 2026.12.12: this version can't get a key there yet.
 
-**Not there yet:** the window, the tray icon and Tidy. Until they are, settings are in `~/.config/ghost/taste.json` and past dictations in `ghost history`. If you need those, stay with 2026.12.12 too.
+**Not there yet:** the window. Until it is, settings are in `~/.config/ghost/taste.json` and past dictations in `blood-ghost history`. If you need those, stay with 2026.12.12 too.
+
+**Gone on purpose:** Tidy, so that nothing you say ever goes to an AI service, and the tray icon.
+
+**The package and the program are called `blood-ghost` now**, and not `heka-ghost-desktop`. The new one takes the old one's place.
 
 `~/.cache/ghost/models` has the old speech model, 2.4 GB. This version doesn't need it.

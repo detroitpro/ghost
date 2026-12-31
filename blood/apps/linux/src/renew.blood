@@ -4,8 +4,12 @@ namespace linux
 
 priv const LIST: str = "https://github.com/detroitpro/ghost/releases/latest/download/latest.json"
 priv const FROM: str = "https://github.com/detroitpro/ghost/releases/download/"
-priv const NAME: str = "heka-ghost-desktop"
-priv const PROGRAM: str = "/usr/bin/ghost"
+/// The name the desktop knows Ghost by: that of its .desktop file. The Rust version had it too. It stays, because the key and the
+/// permission to type belong to it, and the desktop would ask for both again.
+priv const ID: str = "heka-ghost-desktop"
+/// What the program, the package and the files of a release are called.
+priv const PACKAGE: str = "blood-ghost"
+priv const PROGRAM: str = "/usr/bin/blood-ghost"
 
 priv const MINUTE: i64 = 60
 priv const DAY: i64 = 24 * 60 * MINUTE
@@ -120,7 +124,7 @@ priv fn check(s: Seat, file: str, signature: str, want: Option<update.Version>, 
         (key, h.finish())
     } catch { e => fail stuck(e) }
     let signed = try { update.Key.parse(key)?.check(signature, hash)? } catch { doubt => fail Stuck { why: "Not safe to install: ${doubt.what}" } }
-    if !signed.file.starts_with(NAME) || (want is .Some(v) && v != signed.version) || !signed.version.newer_than(mine) {
+    if !signed.file.starts_with("${PACKAGE}_") || (want is .Some(v) && v != signed.version) || !signed.version.newer_than(mine) {
         fail Stuck { why: "Not safe to install: it is ${signed.file}, version ${signed.version.name()}" }
     }
 }
@@ -141,7 +145,7 @@ pub fn take(s: Seat, offer: update.Offer, mine: update.Version) needs { std.sys.
     }
     let place = workshop()?
     defer clear(place)
-    let (file, signature) = (std.path.join(place, "$NAME.deb"), std.path.join(place, "$NAME.deb.minisig"))
+    let (file, signature) = (std.path.join(place, "$PACKAGE.deb"), std.path.join(place, "$PACKAGE.deb.minisig"))
     fetch(offer.url, file, 1800)?
     check(s, file, offer.signature, .Some(offer.version), mine)?
     std.sys.write_text(signature, offer.signature) catch { e => fail stuck(e) }
@@ -166,13 +170,13 @@ priv fn run_or_fail(program: str, args: Vec<str>) needs { std.sys.Process } fail
 
 priv const AS_ROOT: str = "/var/cache/ghost-update"
 
-/// `ghost install`, as root. Whoever calls it could swap the file at any moment, so it checks a copy nobody else can reach.
+/// `blood-ghost install`, as root. Whoever calls it could swap the file at any moment, so it checks a copy nobody else can reach.
 pub fn install(file: str, signature: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
     let .Some(mine) = version(.Package) else { fail Stuck { why: "this Ghost didn't come as a package" } }
     clear(AS_ROOT)
     std.sys.Fs.create_dir_mode(AS_ROOT, 0o700) catch { e => fail stuck(e) }
     defer clear(AS_ROOT)
-    let copy = std.path.join(AS_ROOT, "$NAME.deb")
+    let copy = std.path.join(AS_ROOT, "$PACKAGE.deb")
     let text = try {
         std.sys.Fs.copy_file(file, copy)?
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(signature, 4096)?
@@ -225,8 +229,8 @@ priv fn notify(mut b: dbus.Bus, title: str, text: str, buttons: Vec<(str, str)>)
         actions.push(dbus.text(id))
         actions.push(dbus.text(label))
     }
-    let got = b.call(dbus.Call { to: NOTES, path: NOTES_PATH, interface: NOTES, member: "Notify", body: [dbus.text("Ghost"), .U32(0), dbus.text(NAME),
-        dbus.text(title), dbus.text(text), .Array(dbus.List { of: "s", items: move actions }), dbus.options([("desktop-entry", dbus.text(NAME))]), .I32(0)] })?
+    let got = b.call(dbus.Call { to: NOTES, path: NOTES_PATH, interface: NOTES, member: "Notify", body: [dbus.text("Ghost"), .U32(0), dbus.text(ID),
+        dbus.text(title), dbus.text(text), .Array(dbus.List { of: "s", items: move actions }), dbus.options([("desktop-entry", dbus.text(ID))]), .I32(0)] })?
     if got.len() == 1 && got[0] is .U32(id) { id } else { fail .Broken("no number for a notification") }
 }
 
@@ -234,7 +238,7 @@ priv fn notify(mut b: dbus.Bus, title: str, text: str, buttons: Vec<(str, str)>)
 priv enum Heard {
     Pressed { button: str }
     Closed
-    /// `ghost update` in a terminal put a new version in place.
+    /// `blood-ghost update` in a terminal put a new version in place.
     Renewed
     Nothing
 }
@@ -322,7 +326,7 @@ priv fn offer_new(mut b: dbus.Bus, s: Seat, mine: update.Version) -> bool
     false
 }
 
-/// `ghost update`: the same, for a terminal. Whoever types it doesn't have to be asked.
+/// `blood-ghost update`: the same, for a terminal. Whoever types it doesn't have to be asked.
 pub fn update_now(app: str) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Stuck } {
     let s = seat()

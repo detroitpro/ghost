@@ -20,7 +20,7 @@ How we measured: [docs/numbers.md](docs/numbers.md).
 
 From the [latest release](https://github.com/detroitpro/ghost/releases/latest). One file has everything in it.
 
-- **Ubuntu 26.04 and Debian 13** (24.04 with KDE): the `.deb`. `sudo apt install ./heka-ghost-desktop_*.deb`
+- **Ubuntu 26.04 and Debian 13** (24.04 with KDE): the `.deb`. `sudo apt install ./blood-ghost_*.deb`
 - **Arch, Fedora, openSUSE and others:** the `.AppImage`. Make it executable and start it. It puts itself in the menu.
 
 It needs an x86-64 computer, glibc 2.38 or newer, and a desktop that gives programs shortcuts: GNOME 48 or newer, or KDE
@@ -37,15 +37,15 @@ Ghost looks for a new version once a day and asks before it takes one.
 - Where Ghost can't write, the words are on your clipboard. In password fields it does nothing at all.
 - "Um", "uh" and stutters are left out.
 - Music pauses and the speaker is muted while you talk.
-- `ghost history` shows what you said, `ghost history plan` finds the ones with "plan" in them.
+- `blood-ghost history` shows what you said, `blood-ghost history plan` finds the ones with "plan" in them.
 - Names it should know, short words for long texts, and the other settings are in
   [`~/.config/ghost/taste.json`](blood/README.md#names-snippets-and-um).
 
 It reads English, Russian and Ukrainian, with a [TinyASR](https://github.com/dkaraush/tinyasr) model by Telegram. Ghost isn't
 connected with Telegram.
 
-**Not there yet:** a window for the settings, a tray icon, and Tidy, which let an AI service clean up the text. The last version
-that had them is [2026.12.12](https://github.com/detroitpro/ghost/releases/tag/v2026.12.12).
+**Not there yet:** a window for the settings. **Gone on purpose:** Tidy, which sent the text to an AI service, and the tray icon.
+The last version that had them is [2026.12.12](https://github.com/detroitpro/ghost/releases/tag/v2026.12.12).
 
 ## What it keeps
 
@@ -55,7 +55,7 @@ that had them is [2026.12.12](https://github.com/detroitpro/ghost/releases/tag/v
 | `~/.config/ghost/taste.json` | your settings |
 | the desktop's keyring | the permission to type |
 
-**To remove Ghost:** `sudo apt remove heka-ghost-desktop`, or delete the AppImage,
+**To remove Ghost:** `sudo apt remove blood-ghost`, or delete the AppImage,
 `~/.config/autostart/heka-ghost-desktop.desktop`, `~/.local/share/applications/heka-ghost-desktop*.desktop` and
 `~/.local/share/gnome-shell/extensions/ghost-desktop@heka.dev`. What it kept stays until you delete that too. If you had the Rust
 version, `~/.cache/ghost/models` still has its speech model, 2.4 GB that nothing needs any more.

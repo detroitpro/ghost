@@ -14,6 +14,8 @@ pub linear struct Lines {
     keys: Option<Keyboard>
     /// The permission to type, for when the keyring can't keep it.
     typing: Option<std.Redacted<str>>
+    /// Why the helper didn't write at once, for the log. Never a word of what was said.
+    pub note: str
     /// A line broke. Everything has to be opened again.
     pub broken: bool
 }
@@ -25,11 +27,11 @@ pub fn Lines.open(app: str) -> Lines needs { std.sys.Env, std.sys.Unix, std.sys.
         Portal.close(move portal)
         fail refusal(e)
     } }
-    Lines { session: move session, portal: move portal, aim: .None, keys: .None, typing: .None, broken: false }
+    Lines { session: move session, portal: move portal, aim: .None, keys: .None, typing: .None, note: "", broken: false }
 }
 
 pub fn Lines.close(move l: Lines) needs { std.sys.Net, std.sys.Poll } {
-    let Lines { session, portal, aim: _, keys: _, typing: _, broken: _ } = move l
+    let Lines { session, portal, aim: _, keys: _, typing: _, note: _, broken: _ } = move l
     let _ = dbus.Bus.close(move session)
     Portal.close(move portal)
 }
@@ -91,13 +93,20 @@ pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
     fn write(words: ghost.Words) -> bool {
         lines.with_mutex { mut l =>
             let .Some(a) = l.aim.take() else { return false }
-            if !a.has_text_input { return false }
+            if !a.has_text_input {
+                l.note = "${a.app()} has no text field that GNOME knows of"
+                return false
+            }
             if l.heard(try commit(mut l.session, a, words.reveal().to_owned())) ?? false { return true }
             // The helper lets go at the slightest change, and some apps announce the same field again and again. The rules
             // were checked a moment ago, so when it is still the same window, aim once more and write.
             let .Some(b) = l.heard(try aim(mut l.session)) ?? .None else { return false }
-            b.has_text_input && !b.sensitive && b.app() == a.app() && b.window == a.window
-                && (l.heard(try commit(mut l.session, b, words.reveal().to_owned())) ?? false)
+            let same = b.has_text_input && !b.sensitive && b.app() == a.app() && b.window == a.window
+            let written = same && (l.heard(try commit(mut l.session, b, words.reveal().to_owned())) ?? false)
+            // Each announcement counts one up, and aiming again does too.
+            let again = b.generation - std.num.min(b.generation, a.generation + 1)
+            l.note = "${b.app()} announced its text field again, $again times. ${if written { "The second aim wrote" } else { "The second aim didn't write either" }}"
+            written
         }
     }
     fn open_keys() fails { ghost.Trouble } {

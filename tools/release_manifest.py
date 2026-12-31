@@ -3,12 +3,12 @@
 
   tools/release_manifest.py <bundle dir> <version> <base url> <notes file>
 
-reads the signed update artifacts `tauri build` left in <bundle dir> (the .AppImage and
-the .deb, each with its `.sig` beside it), and prints the manifest Tauri's updater reads:
+reads what release.yml left in <bundle dir> (the .AppImage and the .deb, each with its
+`.sig` beside it), and prints the list that installed Ghosts read, the Rust ones too:
 the version, the release notes as plain text, the time, and per platform the file's URL
 (<base url>/<file name>) and its signature. The AppImage is also the platform's plain
 entry (`linux-x86_64`), which the updater falls back to when it cannot tell how it was
-installed. Nothing here signs anything or reads a key: the signatures are the bundler's.
+installed. Nothing here signs anything or reads a key.
 Standard library only.
 """
 

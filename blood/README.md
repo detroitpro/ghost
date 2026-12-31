@@ -1,8 +1,8 @@
 # Ghost in Blood
 
-Ghost is being rewritten in [Blood](https://github.com/anomalyco/blood), here. The Rust version in
-`crates/` and `apps/` is the one people use until this one does everything it does, at least as well.
-New features wait until then.
+Ghost, written in [Blood](https://github.com/anomalyco/blood). This is the version that gets released
+([docs/releasing.md](../docs/releasing.md)). The Rust version in `crates/` and `apps/` is on its way out.
+What it could do and this one can't yet comes first, and new features after that.
 
 At the end no Rust, TypeScript or CSS is left: the window is made with Blood's own UI framework. Blood is new,
 so parts are missing. We build them, as packages anyone can use. The one exception is the GNOME helper: GNOME
@@ -47,8 +47,9 @@ blood run mic_try.main -- listen 2      # how fast the microphone starts, and ho
 apps/mic_try/test.sh                    # tries `pulse` on a sound server of its own
 apps/linux/test.sh                      # a whole dictation, with a stand-in for the desktop
 apps/linux/try.sh                       # Ghost in Blood on your own desktop, with a free key, next to an installed Ghost
-apps/linux/package.sh 2027.1.0 /tmp/p    # the Debian package. It takes the Rust version's place
+apps/linux/package.sh 2027.1.0 /tmp/p    # the Debian package and the AppImage. They take the Rust version's place
 apps/linux/package_test.sh /tmp/p/*.deb # installs and removes it on clean systems, in Docker
+apps/linux/appimage_test.sh /tmp/p/*.AppImage    # starts it on Arch, Fedora and openSUSE, in Docker
 apps/linux/update_test.sh               # updates Ghost from a made-up GitHub. Needs Docker and minisign
 apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
 apps/linux/gnome/test.sh real           # the same with GNOME's own portal, and clicks through its questions

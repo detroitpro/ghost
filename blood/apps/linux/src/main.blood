@@ -2,6 +2,23 @@ namespace linux
 
 /// Dictate anywhere: hold the key, talk, let go. The words appear where your cursor is.
 @derive(cli.Command)
+@cli.Command(name: "ghost")
+pub enum Do {
+    /// Wait for the key and dictate. This is what `ghost` alone does.
+    @cli.Command(root: true)
+    Listen { options: Options }
+    /// Look up past dictations: `ghost history plan` finds those with "plan" in them.
+    History {
+        @cli.Command(positional: true, help: "Words to look for. The newest come last")
+        words: Vec<str>,
+        @cli.Command(help: "How many to show", default: "20")
+        most: u64,
+        @cli.Command(help: "Forget all of them, for good")
+        clear: bool,
+    }
+}
+
+@derive(cli.Command)
 pub struct Options {
     @cli.Command(help: "The speech model, a .tzf file")
     model: str,
@@ -16,9 +33,6 @@ pub struct Options {
     @cli.Command(help: "Say in a bubble when the key works, and which it is")
     hello: bool,
 }
-
-/// Not there yet: nothing is kept.
-priv layer Forget: ghost.Memory { fn keep(_words: ghost.Words, _app: str) {} }
 
 /// Dictation after dictation, until the desktop goes away or takes the key back. Says why it stopped.
 priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
@@ -38,7 +52,8 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
         let quiet = fork { keep_quiet(w) }
         let paper = fork { keep_clipboard(w) }
         let float = fork { float(w) }
-        provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(w), Cancel(w), Ear(w), Quiet(w), Paper(w), Bubble(w), TasteFile, Forget } {
+        let past = fork { keep_history(w) }
+        provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(w), Cancel(w), Ear(w), Quiet(w), Paper(w), Bubble(w), TasteFile, Past(w) } {
             loop {
                 let outcome = ghost.once()
                 if outcome == .Failed(.NoKey) || lines.with_mutex({ l => l.broken }) { break }
@@ -51,6 +66,7 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move quiet)
         std.tasks.Task.join_ok(move float)
+        std.tasks.Task.join_ok(move past)
         if std.tasks.Task.is_finished(key) {
             match std.tasks.Task.join(move key) {
                 .Ok(_) => .Broken("the key stopped"),
@@ -94,10 +110,18 @@ priv fn run(o: Options) -> u8
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
-            let o = cli.parse<Options>(std.os.args())?
+            let what = cli.parse<Do>(std.os.args())?
             // Tasks side by side may not read the real environment, so they get a copy.
             let environment = std.sys.Env.snapshot()
-            provide { std.sys.Env.Fixed(move environment) } { run(o)? }
+            provide { std.sys.Env.Fixed(move environment) } {
+                match what {
+                    .Listen(options) => run(options)?,
+                    .History { words, most, clear } => {
+                        if clear { forget_all()? } else { look_up(spaced(words), most)? }
+                        0
+                    },
+                }
+            }
         } catch {
             std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("ghost: $kind $path")
                 1 },
@@ -105,7 +129,15 @@ pub fn main() -> u8 {
                 1 },
             tinyasr.VadError { message } => { std.sys.Stdio.eprintln("ghost: $message")
                 1 },
+            history.Error.Broken { what } => { std.sys.Stdio.eprintln("ghost: $what")
+                1 },
             usage => cli.report(usage),
         }
     }
+}
+
+priv fn spaced(words: Vec<str>) -> str {
+    let out = ""
+    for w in words { out.push(if out.is_empty() { w } else { " $w" }) }
+    out
 }

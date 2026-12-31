@@ -15,13 +15,14 @@ Shell runs only JavaScript.
 | `packages/ghost` | Ghost itself: one dictation from the key to the text. It touches nothing outside directly, so tests run whole dictations in made-up time |
 | `packages/desktop` | What Ghost asks of a Linux desktop: which text field has the keyboard, writing in it, the shortcut, Escape, the keyring |
 | `packages/overlay` | A see-through window that floats above the others and lets clicks through. For any program |
+| `packages/history` | Past dictations in an SQLite file, for this user alone: keep, find, forget |
 | `packages/clipboard` | Puts text on the clipboard. For any program |
 | `packages/x11` | The connection to the X server that `overlay` and `clipboard` share. For any program |
 | `packages/look` | What Ghost looks like, as pixels: the bubble and its letters |
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
 | `packages/tinyasr` | Speech to text with Telegram's TinyASR models. For any program |
-| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. No settings window, history or Tidy yet |
+| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. `ghost history` finds past ones. No settings window or Tidy yet |
 | `apps/hear` | The first dictation in Blood: listens for some seconds and prints what was said |
 | `apps/read_try` | Reads recordings with a speech model and says how long it took |
 | `apps/bubble` | Shows the bubble alone. Tries `overlay` |
@@ -63,9 +64,14 @@ dictation on:
 {
   "dictionary": [{ "term": "PostgreSQL", "sounds_like": ["post gress"] }],
   "snippets": [{ "say": "my email", "write": "me@example.com" }],
-  "keep_fillers": false
+  "keep_fillers": false,
+  "history_days": 7
 }
 ```
+
+Dictations are kept for 7 days, as text, never as sound, and never from a password field. `ghost history plan` finds those
+with "plan" in them, `ghost history --clear` forgets all, and `"history_days": 0` keeps none. What is let go leaves no trace
+in the file.
 
 ## Rules
 
@@ -94,11 +100,11 @@ nothing left to do.
 | `linear` values | A microphone, bus or window that isn't closed doesn't compile |
 | `caps` | A package that shouldn't reach the internet can't |
 | Tasks and channels | Key, Escape, microphone and speech model each have a task, so none waits for another, and nothing runs between dictations |
+| `bsqlite` | The history is a real SQLite file, read and written without SQLite's C code |
 | SIMD and parallel loops | Speech to text without a C++ library |
 
 Still to use: `@budget`, so that a test fails when the sound
-path starts asking for memory; the simulated network for `dbus` and `pulse`; `bsqlite` for the history; `pkg/ui` for
-the window.
+path starts asking for memory; the simulated network for `dbus` and `pulse`; `pkg/ui` for the window.
 
 ## Numbers to beat
 

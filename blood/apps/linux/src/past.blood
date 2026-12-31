@@ -1,0 +1,47 @@
+/// Past dictations: kept by a task of its own, so that nobody waits for the disk, and looked up with `ghost history`.
+namespace linux
+
+pub struct Kept { words: ghost.Words, app: str }
+
+/// Where Ghost keeps what it remembers. The folder around it may be readable for others, so the history has its own.
+priv fn folder() -> str needs { std.sys.Env } {
+    let data = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".local/share")
+    std.path.join(data, "ghost/history")
+}
+
+priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+pub fn keep_history(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let place = folder()
+    while (try w.kept.recv()) is .Ok(k) {
+        let days = taste().history_days
+        // Someone may be looking something up right now. Then the file is free again in a moment.
+        for turn in 0..20u64 {
+            let kept = try history.keep(place, k.words.reveal().to_owned(), k.app, now(), days)
+            let .Err(.Broken { what }) = kept else { break }
+            if turn == 19 { std.sys.Stdio.eprintln("not kept in the history: $what") }
+            std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 })
+        }
+    }
+}
+
+pub layer Past(w: Wires): ghost.Memory {
+    fn keep(words: ghost.Words, app: str) { let _ = w.kept.send(Kept { words: words.clone(), app: app.clone() }) }
+}
+
+/// `ghost history [WORDS]`: the newest at the bottom, where a terminal shows it.
+pub fn look_up(search: str, most: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { history.Error, std.sys.IoError } {
+    let found = history.find(folder(), search, most)?
+    if found.is_empty() { std.sys.Stdio.eprintln(if search.is_empty() { "Nothing is kept yet." } else { "Nothing with \"$search\" in it." }) }
+    for i in 0..found.len() {
+        let said = found[found.len() - 1 - i]
+        let when = std.time.format_civil(std.time.local(std.time.Timestamp { ns: said.at * 1_000_000_000 })?, "%Y-%m-%d %H:%M")
+        std.sys.Stdio.write_out("$when  ${said.app}\n${said.words}\n\n")?
+    }
+}
+
+/// `ghost history --clear`
+pub fn forget_all() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { history.Error } {
+    history.clear(folder())?
+    std.sys.Stdio.eprintln("All past dictations are gone.")
+}

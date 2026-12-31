@@ -16,6 +16,8 @@ pub struct Taste {
     pub keep_fillers: bool = false
     pub dictionary: Vec<Term> = []
     pub snippets: Vec<Snippet> = []
+    /// How long past dictations are kept. 0 keeps none.
+    pub history_days: u32 = 7
 }
 
 priv struct Phrase { said: Vec<std.text.Char>, written: str }

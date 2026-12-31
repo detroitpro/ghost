@@ -19,6 +19,8 @@ pub struct Wires {
     /// To the clipboard, and whether it worked.
     copies: std.sync.Channel<ghost.Words>
     copied: std.sync.Channel<bool>
+    /// To the history.
+    kept: std.sync.Channel<Kept>
     /// Other sound: true for quiet, false for as it was.
     quiet: std.sync.Channel<bool>
     /// To the bubble.
@@ -29,7 +31,7 @@ pub fn Wires.new() -> Wires {
     Wires { presses: std.sync.Channel.unbounded(), finger: std.sync.Shared.new_mutex<ghost.Finger>(ghost.Finger.new()),
         wanted: std.sync.Channel.unbounded(), escaped: std.sync.Shared.new_atomic<bool>(false), orders: std.sync.Channel.unbounded(),
         says: std.sync.Channel.unbounded(), loud: std.sync.Shared.new_atomic<u32>(0), sounds: std.sync.Channel.unbounded(),
-        words: std.sync.Channel.unbounded(), copies: std.sync.Channel.unbounded(), copied: std.sync.Channel.unbounded(),
+        words: std.sync.Channel.unbounded(), copies: std.sync.Channel.unbounded(), copied: std.sync.Channel.unbounded(), kept: std.sync.Channel.unbounded(),
         quiet: std.sync.Channel.unbounded(), news: std.sync.Channel.unbounded() }
 }
 
@@ -38,12 +40,13 @@ pub fn Wires.hang_up(w: Wires) {
     w.orders.close()
     w.wanted.close()
     w.copies.close()
+    w.kept.close()
     w.quiet.close()
     w.news.close()
 }
 
 pub fn Wires.release(move w: Wires) {
-    let Wires { presses, finger, wanted, escaped, orders, says, loud, sounds, words, copies, copied, quiet, news } = move w
+    let Wires { presses, finger, wanted, escaped, orders, says, loud, sounds, words, copies, copied, kept, quiet, news } = move w
     std.sync.Channel.release(move presses)
     std.sync.Shared.release_mutex(move finger)
     std.sync.Channel.release(move wanted)
@@ -55,6 +58,7 @@ pub fn Wires.release(move w: Wires) {
     std.sync.Channel.release(move words)
     std.sync.Channel.release(move copies)
     std.sync.Channel.release(move copied)
+    std.sync.Channel.release(move kept)
     std.sync.Channel.release(move quiet)
     std.sync.Channel.release(move news)
 }

@@ -1,0 +1,25 @@
+namespace bubble.paint_tests
+
+priv fn alpha(p: std.bytes.Bytes, x: u64, y: u64) -> u8 {
+    p.view_of()[(y * bubble.paint.WIDTH.to_u64() + x) * 4 + 3]
+}
+
+test "the corners are clear and the middle is solid" {
+    let p = std.bytes.Bytes.new()
+    bubble.paint.frame(0.0, mut p)
+    let w = bubble.paint.WIDTH.to_u64()
+    let h = bubble.paint.HEIGHT.to_u64()
+    assert p.len() == w * h * 4
+    assert alpha(p, 0, 0) == 0
+    assert alpha(p, w - 1, h - 1) == 0
+    assert alpha(p, w / 2, h / 2) > 230
+}
+
+test "no colour is stronger than its alpha" {
+    let p = std.bytes.Bytes.new()
+    bubble.paint.frame(1.3, mut p)
+    let v = p.view_of()
+    for i in 0..v.len() / 4 {
+        for c in 0..3u64 { assert v[i * 4 + c] <= v[i * 4 + 3] }
+    }
+}

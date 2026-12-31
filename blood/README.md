@@ -1,0 +1,52 @@
+# Ghost in Blood
+
+Ghost is being rewritten in [Blood](https://github.com/anomalyco/blood), here. The Rust version in
+`crates/` and `apps/` is the one people use until this one does everything it does, at least as well.
+New features wait until then.
+
+## What is here
+
+| Folder | What it is |
+|---|---|
+| `packages/overlay` | A see-through window that floats above the others and lets clicks through. For any program |
+| `apps/bubble` | A first try of Ghost's floating bubble on top of `overlay` |
+
+## Work on it
+
+Blood's version is pinned in `workspace.blood`. `blood toolchain install 0.0.28` gets it. It needs Clang 16
+or newer.
+
+```sh
+cd blood
+blood check && blood test && blood lint
+blood run bubble.main -- 300 300 5      # shows the bubble at 300, 300 for 5 seconds
+apps/bubble/gnome/test.sh               # tries it in a GNOME session nobody sees
+```
+
+CI runs the first line. The GNOME test needs GNOME Shell, so run it yourself after changing `overlay`.
+
+## Rules
+
+- **Each package lists what it may touch** (`caps` in `package.blood`). Only the packages for Tidy and for
+  downloading models will get to the internet. `overlay` has network access because its socket to the
+  display counts as one.
+- **What Ghost does better than others stays, and gets a test:** text goes straight to the cursor, the
+  shortcut comes from the desktop, password fields are refused, sound is never written to disk.
+
+## Numbers to beat
+
+The Rust version on an Intel Core i5-11600K with no graphics card, from
+Ghost's own log of 251 real dictations, December 20 to 31, 2026:
+
+| | Half are faster than | Nine in ten are faster than |
+|---|---|---|
+| Key press to first sound recorded | 0.20 s | 0.31 s |
+| Key release to text, without Tidy | 0.46 s | 1.2 s |
+| Key release to text, with Tidy | 1.5 s | 4.1 s |
+
+| | |
+|---|---|
+| Memory | 2.6 GB for `ghostd`, 0.33 GB for the desktop app |
+| Installed size | 72 MB, and 2.4 GB for the speech model |
+
+Accuracy is still to be measured.

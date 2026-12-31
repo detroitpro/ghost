@@ -1,5 +1,8 @@
 /// `read_try MODEL.tzf FILE...`: each file holds 16 kHz sound, one channel, as 16-bit numbers (`.pcm`) or 32-bit
 /// floats (`.f32`). One line for each: name, seconds, milliseconds, text.
+///
+/// `read_try MODEL.tzf VOICE.onnx FILE...` reads along instead, as a dictation does, and the milliseconds are only
+/// those left at the end.
 namespace read_try
 
 priv fn floats(b: [u8], short: bool) -> Vec<f32> {
@@ -12,14 +15,36 @@ priv fn floats(b: [u8], short: bool) -> Vec<f32> {
     out
 }
 
+/// Hands over the sound 20 ms at a time, and reads whenever a stretch is ready.
+priv fn along(m: tinyasr.Model, v: tinyasr.Vad, x: [f32]) -> (str, u64) needs { std.sys.Clock, std.tasks.Tasks } {
+    let d = tinyasr.Dictation.new()
+    let i: u64 = 0
+    while i < x.len() {
+        let to = std.num.min(i + 320, x.len())
+        d.add(v, x[i..to])
+        let _ = d.read_ready(m)
+        i = to
+    }
+    let t = std.sys.Clock.now()
+    let text = d.finish(m)
+    (text, (std.sys.Clock.now() - t) / 1_000_000)
+}
+
 priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
-    fails { std.sys.IoError, tinyasr.TzfError } {
+    fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
     let args = std.os.args()
     let begin = std.sys.Clock.now()
     let m = tinyasr.Model.load(std.sys.Fs.read(args[0])?)?
     std.sys.Stdio.eprintln("loaded in ${(std.sys.Clock.now() - begin) / 1_000_000} ms")
-    for i in 1..args.len() {
+    let voice: Option<tinyasr.Vad> = if args.len() > 1 && args[1].ends_with(".onnx") { .Some(tinyasr.Vad.load(std.sys.Fs.read(args[1])?)?) } else { .None }
+    let first: u64 = if voice.is_some() { 2 } else { 1 }
+    for i in first..args.len() {
         let x = floats(std.sys.Fs.read(args[i])?, args[i].ends_with(".pcm"))
+        if voice is .Some(v) {
+            let (text, ms) = along(m, v, x)
+            std.sys.Stdio.write_out("${args[i]}\t${x.len() / 16000}\t$ms\t$text\n")?
+            continue
+        }
         let t = std.sys.Clock.now()
         let spent = tinyasr.Spent {}
         let text = m.read(x, mut spent)
@@ -33,6 +58,8 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         run() catch {
             std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("read_try: $kind $path")
+                return 1 },
+            tinyasr.VadError { message } => { std.sys.Stdio.eprintln("read_try: $message")
                 return 1 },
             tinyasr.TzfError { message } => { std.sys.Stdio.eprintln("read_try: $message")
                 return 1 },

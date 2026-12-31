@@ -1,0 +1,82 @@
+/// First asks the GLib side, then serves it until it says `Stop`.
+namespace dbus_try
+
+priv const PEER: str = "dev.ghost.Peer"
+priv const MS: u64 = 1_000_000
+
+priv fn say(what: str, ok: bool) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${if ok { "ok  " } else { "FAIL" }} $what\n")?
+    ok
+}
+
+priv fn peer(member: str, move body: Vec<dbus.Value>) -> dbus.Call {
+    dbus.Call { to: PEER, path: "/peer", interface: PEER, member: member.clone(), body: move body }
+}
+
+priv fn ask(mut b: dbus.Bus) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { dbus.Error, std.sys.IoError } {
+    let good = true
+    let options = dbus.options([("name", .Str("Ghöst")), ("size", .U32(3)), ("raw", .Bytes([1, 2, 3]))])
+    let back = b.call(peer("Echo", [options.clone()]))?
+    good = say("GLib gives back the options we sent", back == [options.clone()])? && good
+    let refused = try b.call(peer("Fail", []))
+    good = say("its error arrives with name and text", refused is .Err(.Remote { name, message })
+        && name == "dev.ghost.No" && message == "not today")? && good
+    let start = std.sys.Clock.now()
+    let slow = try b.call_within(peer("Slow", []), 300 * MS)
+    let took = (std.sys.Clock.now() - start) / MS
+    good = say("a call without an answer stops in time", slow is .Err(.TimedOut) && took >= 300 && took < 2000)? && good
+    b.listen("type='signal',interface='$PEER'")?
+    let _ = b.call(peer("Ring", []))?
+    let rang = b.next(3000 * MS)?
+    good = say("a signal that came during a call isn't lost",
+        rang is .Some(m) && m.member == "Rang" && m.body == [dbus.Value.I32(-7)])? && good
+    good = say("no signal, no message", b.next(100 * MS)?.is_none())? && good
+    let big: Vec<u8> = Vec.filled(3_000_000, 7)
+    let blob = dbus.Value.Array(dbus.List { of: "{sv}", items: [.Entry(dbus.Values { items: [.Str("b"), dbus.variant(.Bytes(move big))] })] })
+    let sent = b.call(peer("Echo", [blob.clone()]))?
+    good = say("3 MB goes there and back", sent == [blob.clone()])? && good
+    good
+}
+
+/// Echoes, refuses or stops, until told to stop.
+priv fn serve(mut b: dbus.Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let _ = b.call(peer("Ready", [dbus.text(b.name)]))?
+    loop {
+        let .Some(m) = b.next(20_000 * MS)? else { return }
+        if !(m.kind is .Call) { continue }
+        match m.member {
+            "Echo" => b.answer(m, m.body.clone())?,
+            "Stop" => {
+                b.answer(m, [])?
+                return
+            },
+            _ => b.refuse(m, "org.freedesktop.DBus.Error.UnknownMethod", "no ${m.member} here")?,
+        }
+    }
+}
+
+priv fn run() -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+    fails { dbus.Error, std.sys.IoError } {
+    let b = dbus.Bus.session()?
+    defer dbus.Bus.close(move b)
+    let good = ask(mut b)?
+    serve(mut b)?
+    good
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let good = run() catch {
+            dbus.Error.NoBus | dbus.Error.TimedOut => { std.sys.Stdio.eprintln("dbus_try: no bus, or no answer")
+                return 2 },
+            dbus.Error.Remote { name, message } => { std.sys.Stdio.eprintln("dbus_try: $name: $message")
+                return 2 },
+            dbus.Error.Broken { what } => { std.sys.Stdio.eprintln("dbus_try: $what")
+                return 2 },
+            std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("dbus_try: $kind")
+                return 2 },
+        }
+        if good { 0 } else { 1 }
+    }
+}

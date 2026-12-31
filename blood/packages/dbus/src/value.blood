@@ -1,0 +1,379 @@
+/// D-Bus values, and how they are written as bytes. Pure: nothing here touches a socket.
+namespace dbus
+
+/// Bytes that break D-Bus's rules, and which rule.
+@derive(Eq, Show)
+pub struct Bad { pub what: str }
+
+/// Several values in a row: the fields of a struct, or the key and value of a dictionary entry.
+@derive(Eq, Show)
+pub struct Values { pub items: Vec<Value> }
+
+/// An array remembers what it holds, because an empty one can't show it.
+@derive(Eq, Show)
+pub struct List { pub of: str, pub items: Vec<Value> }
+
+@derive(Eq, Show)
+pub enum Value {
+    Byte { value: u8 }
+    Bool { value: bool }
+    I16 { value: i16 }
+    U16 { value: u16 }
+    I32 { value: i32 }
+    U32 { value: u32 }
+    I64 { value: i64 }
+    U64 { value: u64 }
+    F64 { value: f64 }
+    Str { value: str }
+    Path { value: str }
+    Signature { value: str }
+    /// An array of bytes, such as a picture. Kept apart so that it takes no more room than it has bytes.
+    Bytes { value: Vec<u8> }
+    Array { list: List }
+    Struct { fields: Values }
+    Entry { pair: Values }
+    /// A value that carries its own type. `Values` holds exactly one.
+    Variant { inner: Values }
+}
+
+/// The longest array D-Bus allows, in bytes.
+priv const MAX_ARRAY: u64 = 67_108_864
+/// How deep values may sit inside each other. The standard allows 64 in all.
+priv const MAX_DEPTH: u64 = 64
+
+pub fn variant(move v: Value) -> Value { .Variant(Values { items: [move v] }) }
+
+pub fn structure(move fields: Vec<Value>) -> Value { .Struct(Values { items: move fields }) }
+
+pub fn text(s: str) -> Value { .Str(s.clone()) }
+
+/// A dictionary from text to anything, the usual shape of options.
+pub fn options(move entries: Vec<(str, Value)>) -> Value {
+    let items: Vec<Value> = []
+    for (key, value) in move entries {
+        items.push(.Entry(Values { items: [.Str(move key), variant(move value)] }))
+    }
+    .Array(List { of: "{sv}", items: move items })
+}
+
+/// The value inside a variant, or the value itself.
+pub fn Value.plain(v: Value) -> view Value from { v } {
+    match v {
+        .Variant(inner) if inner.items.len() == 1 => inner.items[0].plain(),
+        _ => v,
+    }
+}
+
+/// The value under `key` in a dictionary with text keys, taken out of its variant.
+pub fn Value.at(v: Value, key: str) -> Option<view Value> from { v } {
+    let .Array(list) = v else { return .None }
+    for item in list.items {
+        if item is .Entry(pair) && pair.items.len() == 2 && pair.items[0] is .Str(k) && k == key {
+            return .Some(pair.items[1].plain())
+        }
+    }
+    .None
+}
+
+/// The signature of one value.
+pub fn Value.signature(v: Value) -> str {
+    match v {
+        .Byte(_) => "y",
+        .Bool(_) => "b",
+        .I16(_) => "n",
+        .U16(_) => "q",
+        .I32(_) => "i",
+        .U32(_) => "u",
+        .I64(_) => "x",
+        .U64(_) => "t",
+        .F64(_) => "d",
+        .Str(_) => "s",
+        .Path(_) => "o",
+        .Signature(_) => "g",
+        .Bytes(_) => "ay",
+        .Array(list) => "a${list.of}",
+        .Struct(fields) => "(${signature_of(fields.items)})",
+        .Entry(pair) => "{${signature_of(pair.items)}}",
+        .Variant(_) => "v",
+    }
+}
+
+pub fn signature_of(values: [Value]) -> str {
+    let out = ""
+    for v in values { out.push(v.signature()) }
+    out
+}
+
+/// Where the one complete type that starts at `at` ends.
+pub fn type_end(sig: str, at: u64) -> u64 fails { Bad } { type_end_in(sig, at, 0)? }
+
+priv fn type_end_in(sig: str, at: u64, depth: u64) -> u64 fails { Bad } {
+    if at >= sig.len() { fail Bad { what: "a signature that stops early" } }
+    if depth >= MAX_DEPTH { fail Bad { what: "a signature that is too deep" } }
+    match sig.byte(at) {
+        'y' | 'b' | 'n' | 'q' | 'i' | 'u' | 'x' | 't' | 'd' | 's' | 'o' | 'g' | 'v' => at + 1,
+        'a' => {
+            if at + 1 < sig.len() && sig.byte(at + 1) == '{' {
+                if at + 2 >= sig.len() { fail Bad { what: "a signature that stops early" } }
+                if !is_basic(sig.byte(at + 2)) { fail Bad { what: "a dictionary key that is not a simple type" } }
+                let end = type_end_in(sig, at + 3, depth + 2)?
+                if end >= sig.len() || sig.byte(end) != '}' { fail Bad { what: "a dictionary entry that is not a pair" } }
+                end + 1
+            } else { type_end_in(sig, at + 1, depth + 1)? }
+        },
+        '(' => {
+            let p = at + 1
+            while p < sig.len() && sig.byte(p) != ')' { p = type_end_in(sig, p, depth + 1)? }
+            if p >= sig.len() || p == at + 1 { fail Bad { what: "a struct that is empty or not closed" } }
+            p + 1
+        },
+        _ => fail Bad { what: "an unknown type in a signature" },
+    }
+}
+
+priv fn is_basic(c: u8) -> bool {
+    match c {
+        'y' | 'b' | 'n' | 'q' | 'i' | 'u' | 'x' | 't' | 'd' | 's' | 'o' | 'g' => true,
+        _ => false,
+    }
+}
+
+/// Splits a signature into its complete types.
+pub fn split(sig: str) -> Vec<str> fails { Bad } {
+    if sig.len() > 255 { fail Bad { what: "a signature that is too long" } }
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < sig.len() {
+        let end = type_end(sig, at)?
+        out.push(sig[at..end].clone())
+        at = end
+    }
+    out
+}
+
+/// Values of this type start at a multiple of this many bytes.
+priv fn alignment(c: u8) -> u64 {
+    match c {
+        'n' | 'q' => 2,
+        'b' | 'i' | 'u' | 'a' | 's' | 'o' => 4,
+        'x' | 't' | 'd' | '(' | '{' => 8,
+        _ => 1,
+    }
+}
+
+pub fn pad_to(mut out: std.bytes.Bytes, n: u64) {
+    while out.len() % n != 0 { out.push_byte(0) }
+}
+
+priv fn push_text(mut out: std.bytes.Bytes, s: str) {
+    pad_to(mut out, 4)
+    out.push_u32_le(s.len().to_u32())
+    out.push_str(s)
+    out.push_byte(0)
+}
+
+priv fn push_signature(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(s.len().to_u8())
+    out.push_str(s)
+    out.push_byte(0)
+}
+
+/// Fills in the length of what follows `start`, whose length field sits at `field`.
+priv fn set_length(mut out: std.bytes.Bytes, field: u64, start: u64) {
+    let n = (out.len() - start).to_u32()
+    for i in 0..4u64 { out.set(field + i, ((n >> (i * 8).to_u32()) & 0xff).to_u8()) }
+}
+
+/// Writes a value, little-endian. `out` must start where alignment counts from.
+pub fn write(mut out: std.bytes.Bytes, v: Value) {
+    match v {
+        .Byte(x) => out.push_byte(x),
+        .Bool(x) => {
+            pad_to(mut out, 4)
+            out.push_u32_le(if x { 1 } else { 0 })
+        },
+        .I16(x) => {
+            pad_to(mut out, 2)
+            out.push_u16_le(x.to_u16())
+        },
+        .U16(x) => {
+            pad_to(mut out, 2)
+            out.push_u16_le(x)
+        },
+        .I32(x) => {
+            pad_to(mut out, 4)
+            out.push_u32_le(x.cast_unsigned())
+        },
+        .U32(x) => {
+            pad_to(mut out, 4)
+            out.push_u32_le(x)
+        },
+        .I64(x) => {
+            pad_to(mut out, 8)
+            out.push_u64_le(x.cast_unsigned())
+        },
+        .U64(x) => {
+            pad_to(mut out, 8)
+            out.push_u64_le(x)
+        },
+        .F64(x) => {
+            pad_to(mut out, 8)
+            out.push_u64_le(std.f64.to_bits(x))
+        },
+        .Str(s) | .Path(s) => push_text(mut out, s),
+        .Signature(s) => push_signature(mut out, s),
+        .Bytes(b) => {
+            pad_to(mut out, 4)
+            out.push_u32_le(b.len().to_u32())
+            out.push_bytes(b)
+        },
+        .Array(list) => {
+            pad_to(mut out, 4)
+            let field = out.len()
+            out.push_u32_le(0)
+            pad_to(mut out, alignment(list.of.byte(0)))
+            let start = out.len()
+            for item in list.items { write(mut out, item) }
+            set_length(mut out, field, start)
+        },
+        .Struct(fields) => {
+            pad_to(mut out, 8)
+            for f in fields.items { write(mut out, f) }
+        },
+        .Entry(pair) => {
+            pad_to(mut out, 8)
+            for f in pair.items { write(mut out, f) }
+        },
+        .Variant(inner) => {
+            push_signature(mut out, signature_of(inner.items))
+            for f in inner.items { write(mut out, f) }
+        },
+    }
+}
+
+/// A place in a message being read. Alignment counts from the start of `data`.
+pub struct Reader { pub at: u64 = 0, pub big: bool = false }
+
+priv fn Reader.take(mut r: Reader, data: [u8], n: u64) -> u64 fails { Bad } {
+    if n > data.len() - r.at { fail Bad { what: "a message that stops early" } }
+    let start = r.at
+    r.at += n
+    start
+}
+
+pub fn Reader.align(mut r: Reader, data: [u8], n: u64) fails { Bad } {
+    let start = r.take(data, (n - r.at % n) % n)?
+    for i in start..r.at { if data[i] != 0 { fail Bad { what: "padding that is not zero" } } }
+}
+
+priv fn Reader.u32(mut r: Reader, data: [u8]) -> u32 fails { Bad } {
+    r.align(data, 4)?
+    let p = r.take(data, 4)?
+    if r.big { std.bytes.load_u32_be(data, p) } else { std.bytes.load_u32_le(data, p) }
+}
+
+priv fn Reader.u64(mut r: Reader, data: [u8]) -> u64 fails { Bad } {
+    r.align(data, 8)?
+    let p = r.take(data, 8)?
+    if r.big { std.bytes.load_u64_be(data, p) } else { std.bytes.load_u64_le(data, p) }
+}
+
+priv fn Reader.u16(mut r: Reader, data: [u8]) -> u16 fails { Bad } {
+    r.align(data, 2)?
+    let p = r.take(data, 2)?
+    if r.big { std.bytes.load_u16_be(data, p) } else { std.bytes.load_u16_le(data, p) }
+}
+
+/// `n` bytes of text and the zero after them.
+priv fn Reader.chars(mut r: Reader, data: [u8], n: u64) -> str fails { Bad } {
+    let p = r.take(data, n)?
+    let z = r.take(data, 1)?
+    if data[z] != 0 { fail Bad { what: "text without its closing zero" } }
+    for i in p..z { if data[i] == 0 { fail Bad { what: "a zero inside text" } } }
+    std.bytes.to_str(data[p..z]) catch { std.Malformed { .. } => fail Bad { what: "text that is not UTF-8" } }
+}
+
+/// Reads one value of the complete type `sig`.
+pub fn Reader.read(mut r: Reader, data: [u8], sig: str) -> Value fails { Bad } { r.read_in(data, sig, 0)? }
+
+priv fn Reader.read_in(mut r: Reader, data: [u8], sig: str, depth: u64) -> Value fails { Bad } {
+    if depth >= MAX_DEPTH { fail Bad { what: "values that are too deep" } }
+    match sig.byte(0) {
+        'y' => .Byte(data[r.take(data, 1)?]),
+        'b' => match r.u32(data)? {
+            0 => .Bool(false),
+            1 => .Bool(true),
+            _ => fail Bad { what: "a boolean that is neither 0 nor 1" },
+        },
+        'n' => .I16(r.u16(data)?.to_i16()),
+        'q' => .U16(r.u16(data)?),
+        'i' => .I32(r.u32(data)?.cast_signed()),
+        'u' => .U32(r.u32(data)?),
+        'x' => .I64(r.u64(data)?.cast_signed()),
+        't' => .U64(r.u64(data)?),
+        'd' => .F64(std.f64.from_bits(r.u64(data)?)),
+        's' => {
+            let n = r.u32(data)?.to_u64()
+            .Str(r.chars(data, n)?)
+        },
+        'o' => {
+            let n = r.u32(data)?.to_u64()
+            let p = r.chars(data, n)?
+            if !is_path(p) { fail Bad { what: "an object path that is not one" } }
+            .Path(move p)
+        },
+        'g' => .Signature(r.signature(data)?),
+        'v' => {
+            let inner = r.signature(data)?
+            if inner.is_empty() || type_end(inner, 0)? != inner.len() { fail Bad { what: "a variant that is not one value" } }
+            .Variant(Values { items: [r.read_in(data, inner, depth + 1)?] })
+        },
+        '(' => {
+            r.align(data, 8)?
+            let items: Vec<Value> = []
+            for s in split(sig[1..sig.len() - 1])? { items.push(r.read_in(data, s, depth + 1)?) }
+            .Struct(Values { items: move items })
+        },
+        '{' => {
+            r.align(data, 8)?
+            let items: Vec<Value> = []
+            for s in split(sig[1..sig.len() - 1])? { items.push(r.read_in(data, s, depth + 1)?) }
+            .Entry(Values { items: move items })
+        },
+        'a' => {
+            let n = r.u32(data)?.to_u64()
+            if n > MAX_ARRAY { fail Bad { what: "an array that is too long" } }
+            let of = sig[1..sig.len()].clone()
+            r.align(data, alignment(of.byte(0)))?
+            if n > data.len() - r.at { fail Bad { what: "a message that stops early" } }
+            let end = r.at + n
+            if of == "y" {
+                let p = r.take(data, n)?
+                return .Bytes(data[p..end].to_vec())
+            }
+            let items: Vec<Value> = []
+            while r.at < end { items.push(r.read_in(data[0..end], of, depth + 1)?) }
+            .Array(List { of: move of, items: move items })
+        },
+        _ => fail Bad { what: "an unknown type in a signature" },
+    }
+}
+
+priv fn Reader.signature(mut r: Reader, data: [u8]) -> str fails { Bad } {
+    let n = data[r.take(data, 1)?].to_u64()
+    let s = r.chars(data, n)?
+    let _ = split(s)?
+    s
+}
+
+/// `/` alone, or names of letters, digits and `_`, each after a `/`.
+pub fn is_path(p: str) -> bool {
+    if p == "/" { return true }
+    if p.is_empty() || p.byte(0) != '/' || p.byte(p.len() - 1) == '/' { return false }
+    for i in 1..p.len() {
+        let c = p.byte(i)
+        let name = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        if !name && !(c == '/' && p.byte(i - 1) != '/') { return false }
+    }
+    true
+}

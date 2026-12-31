@@ -1,0 +1,228 @@
+/// A connection to a message bus: calls, answers and signals.
+namespace dbus
+
+@derive(Eq, Show)
+pub enum Error {
+    /// There is no session bus to connect to.
+    NoBus
+    /// The other program answered with an error.
+    Remote { name: str, message: str }
+    /// No answer in time.
+    TimedOut
+    Broken { what: str }
+}
+
+/// What to call, and with what.
+pub struct Call {
+    pub to: str
+    pub path: str
+    pub interface: str
+    pub member: str
+    pub body: Vec<Value> = []
+}
+
+/// One connection. Close it with `close`.
+pub linear struct Bus {
+    priv fd: std.os.Fd
+    priv poller: std.sys.Poller
+    priv events: Vec<std.sys.PollEvent>
+    priv rx: std.bytes.Bytes
+    /// Messages that came while a call waited for its answer.
+    priv waiting: Vec<Message>
+    priv serial: u32
+    /// Our own address on the bus, such as `:1.42`.
+    pub name: str
+}
+
+priv const SECOND: u64 = 1_000_000_000
+/// How many messages may wait for `next`. Past this the oldest go, so a flood can't fill the memory.
+priv const MAX_WAITING: u64 = 1024
+
+priv fn broken(e: std.sys.IoError) -> Error { .Broken("${e.kind} ${e.path}") }
+
+priv fn bad(e: Bad) -> Error { .Broken(e.what.clone()) }
+
+/// The socket path in a bus address, such as `unix:path=/run/user/1000/bus,guid=...`.
+pub fn socket_path(address: str) -> Option<str> {
+    for one in address.split(";") {
+        if !one.starts_with("unix:") { continue }
+        let rest = one[5..one.len()].clone()
+        for part in rest.split(",") {
+            if part.starts_with("path=") {
+                let path = part[5..part.len()].clone()
+                return .Some(move path)
+            }
+        }
+    }
+    .None
+}
+
+/// Connects to the bus of this login.
+pub fn Bus.session() -> Bus
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let address = std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus"
+    let .Some(path) = socket_path(address) else { fail .NoBus }
+    Bus.open(path)?
+}
+
+pub fn Bus.open(path: str) -> Bus needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let fd = std.sys.Unix.connect(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail .NoBus,
+        e => fail broken(e),
+    }
+    let poller = std.sys.Poll.open() catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail broken(e)
+        },
+    }
+    let b = Bus { fd: move fd, poller: move poller, events: [], rx: std.bytes.Bytes.new(), waiting: [], serial: 0, name: "" }
+    b.sign_in() catch {
+        e => {
+            Bus.close(move b)
+            fail e
+        },
+    }
+    move b
+}
+
+priv fn Bus.sign_in(mut b: Bus) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    std.sys.Poll.register_fd(mut b.poller, b.fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { e => fail broken(e) }
+    // Without an identity in the first line the bus asks for one, and an empty answer means: whoever the
+    // kernel says is at the other end of this socket.
+    b.send(std.bytes.of_str("\0AUTH EXTERNAL\r\n"))?
+    let end = std.sys.Clock.now() + 5 * SECOND
+    if !b.line(end)?.starts_with("DATA") { fail .Broken("the bus doesn't let us in") }
+    b.send(std.bytes.of_str("DATA\r\n"))?
+    if !b.line(end)?.starts_with("OK") { fail .Broken("the bus doesn't let us in") }
+    b.send(std.bytes.of_str("BEGIN\r\n"))?
+    let hello = b.call(Call { to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
+        member: "Hello" })?
+    if hello.len() == 1 && hello[0] is .Str(name) { b.name = name.clone() }
+}
+
+priv fn Bus.send(mut b: Bus, bytes: [u8]) needs { std.sys.Net } fails { Error } {
+    std.sys.Net.send(b.fd, bytes) catch { e => fail broken(e) }
+}
+
+/// Waits for bytes until `end`. False when the time is up.
+priv fn Bus.more(mut b: Bus, end: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= end { return false }
+        let n = std.sys.Poll.wait(mut b.poller, mut b.events, .Some(end - now)) catch { e => fail broken(e) }
+        if n > 0 { break }
+    }
+    let got = std.sys.Net.recv_upto(b.fd, mut b.rx, 65536) catch { e => fail broken(e) }
+    if got == 0 { fail .Broken("the bus closed the connection") }
+    true
+}
+
+/// One line of the sign-in, without its line end.
+priv fn Bus.line(mut b: Bus, end: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    loop {
+        let v = b.rx.view_of()
+        for i in 1..v.len() {
+            if v[i] == '\n' && v[i - 1] == '\r' {
+                let s = std.bytes.to_str(v[0..i - 1]) catch { std.Malformed { .. } => fail .Broken("a sign-in line that is not text") }
+                b.rx.consume(i + 1)
+                return s
+            }
+        }
+        if v.len() > 4096 { fail .Broken("a sign-in line that doesn't end") }
+        if !b.more(end)? { fail .TimedOut }
+    }
+}
+
+/// The next message on the socket, or `.None` when the time is up.
+priv fn Bus.receive(mut b: Bus, end: u64) -> Option<Message> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    loop {
+        if b.rx.len() >= HEAD {
+            let n = full_length(b.rx.view_of()) catch { e => fail bad(e) }
+            if b.rx.len() >= n {
+                let m = decode(b.rx.view_of()[0..n]) catch { e => fail bad(e) }
+                b.rx.consume(n)
+                return .Some(move m)
+            }
+        }
+        if !b.more(end)? { return .None }
+    }
+}
+
+/// Sends a message and says which number it got.
+pub fn Bus.post(mut b: Bus, move m: Message) -> u32 needs { std.sys.Net } fails { Error } {
+    b.serial = if b.serial == std.u32.MAX { 1 } else { b.serial + 1 }
+    m.serial = b.serial
+    let bytes = encode(m) catch { e => fail bad(e) }
+    b.send(bytes.view_of())?
+    b.serial
+}
+
+/// Calls another program and waits for its answer, 25 seconds at most.
+pub fn Bus.call(mut b: Bus, move c: Call) -> Vec<Value> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    b.call_within(move c, 25 * SECOND)?
+}
+
+pub fn Bus.call_within(mut b: Bus, move c: Call, timeout_ns: u64) -> Vec<Value>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let end = std.sys.Clock.now() + timeout_ns
+    let Call { to, path, interface, member, body } = move c
+    let serial = b.post(Message { kind: .Call, path: move path, interface: move interface, member: move member,
+        destination: move to, body: move body })?
+    loop {
+        let .Some(m) = b.receive(end)? else { fail .TimedOut }
+        if m.reply_to == serial && m.kind is .Return { return m.body }
+        if m.reply_to == serial && m.kind is .Error {
+            let why = if m.body.len() > 0 && m.body[0] is .Str(s) { s.clone() } else { "" }
+            fail .Remote { name: m.error.clone(), message: move why }
+        }
+        if m.kind is .Signal | .Call {
+            if b.waiting.len() == MAX_WAITING { let _ = b.waiting.try_remove(0) }
+            b.waiting.push(move m)
+        }
+    }
+}
+
+/// The bus tells everyone who signs in that they own their own address. Nobody asked for that one.
+priv fn is_welcome(m: Message, name: str) -> bool {
+    m.sender == "org.freedesktop.DBus" && m.member == "NameAcquired" && m.body == [Value.Str(name.clone())]
+}
+
+/// The next signal or call for us. `.None` when none comes within `timeout_ns`.
+pub fn Bus.next(mut b: Bus, timeout_ns: u64) -> Option<Message> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    while b.waiting.try_remove(0) is .Some(m) {
+        if !is_welcome(m, b.name) { return .Some(m) }
+    }
+    let end = std.sys.Clock.now() + timeout_ns
+    loop {
+        let .Some(m) = b.receive(end)? else { return .None }
+        if m.kind is .Signal | .Call && !is_welcome(m, b.name) { return .Some(move m) }
+    }
+}
+
+/// Asks the bus for the signals a rule describes, such as `type='signal',interface='org.x.Y'`.
+pub fn Bus.listen(mut b: Bus, rule: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+    let _ = b.call(Call { to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
+        member: "AddMatch", body: [text(rule)] })?
+}
+
+/// Answers a call.
+pub fn Bus.answer(mut b: Bus, call: Message, move body: Vec<Value>) needs { std.sys.Net } fails { Error } {
+    if call.no_reply { return }
+    let _ = b.post(Message { kind: .Return, reply_to: call.serial, destination: call.sender.clone(), body: move body })?
+}
+
+/// Answers a call with an error.
+pub fn Bus.refuse(mut b: Bus, call: Message, name: str, message: str) needs { std.sys.Net } fails { Error } {
+    if call.no_reply { return }
+    let _ = b.post(Message { kind: .Error, reply_to: call.serial, destination: call.sender.clone(), error: name.clone(),
+        body: [text(message)] })?
+}
+
+/// Leaves the bus. False when the system couldn't take everything back, which is worth a line in a log.
+pub fn Bus.close(move b: Bus) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let Bus { fd, poller, events: _, rx: _, waiting: _, serial: _, name: _ } = move b
+    let closed = (try std.sys.Poll.close(mut poller)).is_ok()
+    std.sys.Net.close_quiet(move fd)
+    closed
+}

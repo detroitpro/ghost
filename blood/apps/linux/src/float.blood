@@ -162,8 +162,8 @@ priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
         most = std.num.max(most, heard)
         let high = level(heard, most)
         loud += (high - loud) * (if high > loud { 0.5 } else { 0.22 })
-        let (shape, colour) = if until > 0 { (look.Shape.Still, look.CYAN) } else if mood is .Writing { (look.Shape.Busy, look.VIOLET) }
-            else { (look.Shape.Voice(loud), look.GREEN) }
+        let (shape, colour) = if until > 0 { (look.Shape.Still, look.MESSAGE) } else if mood is .Writing { (look.Shape.Busy, look.WORKING) }
+            else { (look.Shape.Voice(loud), look.LISTENING) }
         on.draw(mut letters, look.Card { shape, colour, words: words.clone(), across: at.across, down: at.down }, ((now - begin) / MS).to_f32() / 1000.0, there)
         o.draw(on.pixels)?
         o.sync()?

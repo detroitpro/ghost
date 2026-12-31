@@ -110,7 +110,8 @@ def paste():
         hold(code, down)
 
 
-GREEN, CYAN, INK = (77, 255, 184), (95, 227, 255), (224, 229, 237)
+# Ghost's voice bars, the dot of a message, and its words, as they end up on the screen.
+RED, PALE, INK = (255, 42, 34), (255, 179, 166), (245, 233, 227)
 
 
 def below_cursor(colour, cursor=None):

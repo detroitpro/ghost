@@ -25,9 +25,7 @@ for file in extension.js metadata.json; do
   put 644 "$root/apps/desktop/gnome-shell/ghost-desktop@heka.dev/$file" \
     "usr/share/gnome-shell/extensions/ghost-desktop@heka.dev/$file"
 done
-for size in 16 24 32 48 64 128 256; do
-  put 644 "$root/apps/desktop/src-tauri/icons/${size}x$size.png" "usr/share/icons/hicolor/${size}x$size/apps/$name.png"
-done
+put 644 "$root/blood/packages/look/icon.svg" "usr/share/icons/hicolor/scalable/apps/$name.svg"
 
 entry() { # NAME EXTRA...
   printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$1" 'Comment=Hold a key, talk, and the words are at your cursor' \

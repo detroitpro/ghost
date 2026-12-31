@@ -22,7 +22,7 @@ priv fn show() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.s
     let on = look.Canvas.new()
     let letters = look.Letters.new()?
     let words = std.os.args().get_cloned(5) ?? ""
-    on.draw(mut letters, look.Card { shape: .Voice(0.0), colour: look.GREEN, words: words.clone() }, 0.0, 1.0)
+    on.draw(mut letters, look.Card { shape: .Voice(0.0), colour: look.LISTENING, words: words.clone() }, 0.0, 1.0)
     o.place(x.to_i16(), y.to_i16())?
     if (std.os.args().get_cloned(4) ?? "") == "solid" {
         o.take_clicks([x11.wire.Place { x: 0, y: 0, width: look.WIDTH, height: look.HEIGHT }])?
@@ -42,7 +42,7 @@ priv fn show() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.s
         if dx != 0 { o.place((x + dx * gone.to_i64() / (seconds.to_i64() * 1_000_000_000)).to_i16(), y.to_i16())? }
         let t = (gone / 1_000_000).to_f32() / 1000.0
         let brush = std.sys.Clock.now()
-        on.draw(mut letters, look.Card { shape: .Voice(std.f32.abs(std.f32.sin(t * 5.0))), colour: look.GREEN, words: words.clone() }, t, 1.0)
+        on.draw(mut letters, look.Card { shape: .Voice(std.f32.abs(std.f32.sin(t * 5.0))), colour: look.LISTENING, words: words.clone() }, t, 1.0)
         drawing += std.sys.Clock.now() - brush
         o.draw(on.pixels)?
         o.sync()?

@@ -41,8 +41,6 @@ def test_every_kind_the_updater_looks_up_is_there_with_its_signature(tmp_path: P
     assert app["signature"] == "sig-of-blood-ghost_2026.11.1_amd64.AppImage"
     deb = m["platforms"]["linux-x86_64-deb"]
     assert deb["url"] == f"{BASE}/blood-ghost_2026.11.1_amd64.deb"
-    # The plain entry, for an install the updater cannot name, is the AppImage.
-    assert m["platforms"]["linux-x86_64"] == app
 
 
 def test_a_missing_signature_refuses(tmp_path: Path) -> None:

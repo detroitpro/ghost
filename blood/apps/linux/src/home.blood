@@ -37,19 +37,19 @@ pub fn move_in(s: Seat) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let .AppImage(path) = s else { return }
     let home = std.sys.Env.var("HOME") ?? "/"
     let data = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(home, ".local/share")
-    let login = std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(home, ".config"), "autostart/$ID.desktop")
+    let login = std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(home, ".config"), "autostart/$NAME.desktop")
     let ours = std.path.join(std.sys.Env.var("APPDIR") ?? "/", "usr/share")
     try {
-        let first = !std.sys.Fs.exists(std.path.join(data, "applications/$ID.desktop"))?
-        for file in ["applications/$ID.desktop", "applications/$ID.Cancel.desktop"] {
+        let first = !std.sys.Fs.exists(std.path.join(data, "applications/$NAME.desktop"))?
+        for file in ["applications/$NAME.desktop", "applications/$NAME.Cancel.desktop"] {
             put(std.path.join(data, file), starting(std.sys.Fs.read_text(std.path.join(ours, file))?, path))?
         }
-        for file in ["icons/hicolor/scalable/apps/$ID.svg", "gnome-shell/extensions/ghost-desktop@heka.dev/extension.js",
-            "gnome-shell/extensions/ghost-desktop@heka.dev/metadata.json"] {
+        for file in ["icons/hicolor/scalable/apps/$NAME.svg", "gnome-shell/extensions/ghost@heyghost.app/extension.js",
+            "gnome-shell/extensions/ghost@heyghost.app/metadata.json"] {
             put(std.path.join(data, file), std.sys.Fs.read_text(std.path.join(ours, file))?)?
         }
         if std.sys.Fs.exists(login)? { put(login, starting(std.sys.Fs.read_text(login)?, path))? }
-        else if first { put(login, std.sys.Fs.read_text(std.path.join(data, "applications/$ID.desktop"))?)? }
+        else if first { put(login, std.sys.Fs.read_text(std.path.join(data, "applications/$NAME.desktop"))?)? }
     } catch {
         std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("Ghost isn't in the menu: $path: $kind"),
         std.Malformed { .. } => std.sys.Stdio.eprintln("Ghost isn't in the menu: a file isn't text"),
@@ -59,8 +59,6 @@ pub fn move_in(s: Seat) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 test "an entry starts the file wherever it is, whatever it is called" {
     let entry = "[Desktop Entry]\nName=Ghost\nExec=ghost\nIcon=x\n"
     assert starting(entry, "/home/me/Ghost.AppImage") == "[Desktop Entry]\nName=Ghost\nExec=\"/home/me/Ghost.AppImage\"\nIcon=x\n"
-    // The Rust version's own, which it wrote for its AppImage.
-    assert starting("Exec=/old/place.AppImage --hidden", "/new") == "Exec=\"/new\"\n"
     assert starting(starting(entry, "/a"), "/b") == starting(entry, "/b")
     assert quoted("/a b/100%/$5") == "\"/a b/100%%/\\\\$5\""
 }

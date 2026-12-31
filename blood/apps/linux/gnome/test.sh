@@ -17,10 +17,10 @@ work=${1:-$(mktemp -d)}
 mkdir -p "$work"/home/.local/share/{gnome-shell/extensions,applications} && work=$(cd "$work" && pwd)
 [[ $# -gt 0 ]] || trap 'rm -rf "$work"' EXIT
 (cd "$root/blood" && blood build --release linux.main -o "$work/ghost")
-cp -r "$here/../gnome-helper/ghost-desktop@heka.dev" "$work/home/.local/share/gnome-shell/extensions/"
+cp -r "$here/../gnome-helper/ghost@heyghost.app" "$work/home/.local/share/gnome-shell/extensions/"
 export root here
 export SETTINGS="[org/gnome/shell]
-enabled-extensions=['ghost-desktop@heka.dev']
+enabled-extensions=['ghost@heyghost.app']
 welcome-dialog-last-shown-version='999'
 [org/gnome/desktop/interface]
 toolkit-accessibility=true

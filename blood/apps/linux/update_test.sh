@@ -37,7 +37,7 @@ check "it knows its version" "[[ \$(blood-ghost version) == 2026.12.20 ]]"
 check "without the password nothing changes" "! as 'blood-ghost update' && [[ \$(blood-ghost version) == 2026.12.20 ]]"
 cat >/etc/polkit-1/rules.d/10-test.rules <<'RULE'
 polkit.addRule(function (action, subject) {
-  if (action.id == "dev.heka.ghost.install" && subject.user == "someone") return polkit.Result.YES;
+  if (action.id == "app.heyghost.install" && subject.user == "someone") return polkit.Result.YES;
 });
 RULE
 sleep 1
@@ -90,8 +90,8 @@ running() { # The AppImage, on a desktop of its own.
   }
   waits "it asks for the key" seen "binds dictate"
   waits "it is the old one" is 2026.12.20
-  waits "it is in the menu, and starts at login" grep -qxF "Exec=\"$image\"" "$HOME/.local/share/applications/heka-ghost-desktop.desktop" \
-    "$HOME/.config/autostart/heka-ghost-desktop.desktop"
+  waits "it is in the menu, and starts at login" grep -qxF "Exec=\"$image\"" "$HOME/.local/share/applications/blood-ghost.desktop" \
+    "$HOME/.config/autostart/blood-ghost.desktop"
   waits "it notices a new version and says so" seen "Ghost 2027.1.0 is here"
   portal Press dictate true >/dev/null
   waits "someone dictates meanwhile" grep -q Listening "$work/log"

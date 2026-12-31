@@ -15,8 +15,8 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const NAME = 'dev.heka.Ghost.Desktop';
-const PATH = '/dev/heka/Ghost/Desktop';
+const NAME = 'app.heyghost.Helper';
+const PATH = '/app/heyghost/Helper';
 const MAX_COMMIT_BYTES = 65536;
 
 // Clutter and IBus input purpose/hint constants.

@@ -28,9 +28,7 @@ def call(name, path, interface, method, signature=None, *values):
 
 def helper(method):
     return json.loads(
-        call("dev.heka.Ghost.Desktop", "/dev/heka/Ghost/Desktop", "dev.heka.Ghost.Desktop", method)[
-            0
-        ]
+        call("app.heyghost.Helper", "/app/heyghost/Helper", "app.heyghost.Helper", method)[0]
     )
 
 

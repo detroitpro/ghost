@@ -75,7 +75,7 @@ globalThis.global = {
 };
 
 Gio.resources_register(Gio.Resource.load(ARGV[0]));
-const {default: GhostDesktop} = await import('./ghost-desktop@heka.dev/extension.js');
+const {default: GhostDesktop} = await import('./ghost@heyghost.app/extension.js');
 const extension = new GhostDesktop();
 Gio._promisify(Gio.DBusConnection.prototype, 'call');
 
@@ -83,8 +83,8 @@ async function call(bus, method, types, ...args) {
     const parameters = args.length ? new GLib.Variant(types, args) : null;
     const reply = await bus.call(
         Gio.DBus.session.get_unique_name(),
-        '/dev/heka/Ghost/Desktop',
-        'dev.heka.Ghost.Desktop',
+        '/app/heyghost/Helper',
+        'app.heyghost.Helper',
         method,
         parameters,
         null,

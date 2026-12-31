@@ -1,7 +1,7 @@
 # Ghost’s GNOME Shell dictation helper
 
-The session bus service `dev.heka.Ghost.Desktop` exports a narrow dictation-only
-interface at `/dev/heka/Ghost/Desktop`:
+The session bus service `app.heyghost.Helper` exports a narrow dictation-only
+interface at `/app/heyghost/Helper`:
 
 - `Where() -> s`: JSON with pointer, caret, focused window geometry, `app_id`, `wm_class`,
   `window` (its id), `workspace`, `overview`, and text-input purpose/hints/sensitivity for the floating bubble
@@ -22,5 +22,5 @@ and `glib-compile-resources`.
 
 ## Install
 
-The package and the AppImage bring it. From a checkout, copy `ghost-desktop@heka.dev` to `~/.local/share/gnome-shell/extensions/`.
-Log out and in, then `gnome-extensions enable ghost-desktop@heka.dev`. It works on GNOME 48 to 50.
+The package and the AppImage bring it. From a checkout, copy `ghost@heyghost.app` to `~/.local/share/gnome-shell/extensions/`.
+Log out and in, then `gnome-extensions enable ghost@heyghost.app`. It works on GNOME 48 to 50.

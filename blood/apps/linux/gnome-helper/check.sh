@@ -17,10 +17,10 @@ export const {inputMethod, overview, sessionMode} = global;
 export class Extension {}
 JS
 # GJS outside Shell lacks the compositor's private GI namespaces.
-mkdir "$tmp/ghost-desktop@heka.dev"
+mkdir "$tmp/ghost@heyghost.app"
 sed -e "s|import Clutter from 'gi://Clutter';|const {Clutter} = global;|" \
     -e "s|import Shell from 'gi://Shell';|const {Shell} = global;|" \
-    ghost-desktop@heka.dev/extension.js >"$tmp/ghost-desktop@heka.dev/extension.js"
+    ghost@heyghost.app/extension.js >"$tmp/ghost@heyghost.app/extension.js"
 cp check.js "$tmp/"
 glib-compile-resources --sourcedir="$tmp" --target="$tmp/stubs.gresource" "$tmp/stubs.xml"
 # Avoid starting desktop services such as GVfs in the user's runtime directory.

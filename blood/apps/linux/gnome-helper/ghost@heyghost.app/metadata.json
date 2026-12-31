@@ -1,5 +1,5 @@
 {
-  "uuid": "ghost-desktop@heka.dev",
+  "uuid": "ghost@heyghost.app",
   "name": "Ghost's dictation helper",
   "description": "Reports text cursor placement, focused app identity, and password/PIN field status for Ghost dictation, and commits dictated UTF-8 text natively through GNOME Shell's input method.",
   "shell-version": ["48", "49", "50"],

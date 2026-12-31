@@ -17,4 +17,5 @@ One page in plain HTML and CSS, in `site/`. No build, no scripts, no cookies, an
 `uv run pytest tools/tests/test_site.py` checks that every file, place and link is there, that nothing comes from elsewhere, that the
 first look stays small, and that the big numbers are the measured ones. CI runs it.
 
-A merge to `main` that touches `site/` puts it online with `.github/workflows/site.yml`, on GitHub Pages.
+`scripts/site-online.sh` puts it online, on Cloudflare Pages. Nothing does that by itself, so run it after a merge that touches `site/` or
+`docs/agent-setup.md`. `PREVIEW=1` shows a version at an address of its own first.

@@ -26,7 +26,7 @@ pub service Key {
     fn wait() -> Press fails { Trouble };
 }
 
-/// Escape, or Cancel in the tray. Escape belongs to all programs, so Ghost has it only while it dictates.
+/// Escape. It belongs to all programs, so Ghost has it only while it dictates.
 pub service Escape {
     fn take();
     /// Whether it was pressed since it was taken.
@@ -90,7 +90,7 @@ pub service Memory { fn keep(words: Words, app: str); }
 @derive(Copy, Eq, Show)
 pub enum Mood { Resting, Listening, Writing }
 
-/// The bubble and the tray.
+/// The bubble.
 pub service Face {
     fn show(mood: Mood);
     /// How a dictation ended. It rests by then.

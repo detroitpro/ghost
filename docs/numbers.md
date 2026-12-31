@@ -51,8 +51,6 @@ English. Only English was tested.
   Parakeet, which wasn't tested on these recordings.
 - **Anything about other languages, or about other apps.** Nobody measured it.
 - **"Ghost never uses the internet."** It looks for new versions. What never leaves is your voice and your words.
-- **"Your words never leave" once Tidy is in.** Tidy sends the text, never the sound, to the AI service someone chose. Then
-  the sentence has to say so.
 - **"50 times less"** counts the speech model. The program alone is 11 times smaller.
 
 ## Measure again

@@ -38,8 +38,8 @@ gh release download -R detroitpro/ghost -p '*.deb' || curl -fsSL "$(curl -fsSL h
 
 ## 4. Install
 
-- **Ubuntu and Debian:** ask them to run `sudo apt install ./heka-ghost-desktop_*.deb` in their own terminal, in that folder.
-  Then `/usr/bin/ghost version` prints the version.
+- **Ubuntu and Debian:** ask them to run `sudo apt install ./blood-ghost_*.deb` in their own terminal, in that folder.
+  Then `blood-ghost version` prints the version.
 - **Everything else:** `mkdir -p ~/Applications && mv *.AppImage ~/Applications/Ghost.AppImage && chmod +x ~/Applications/Ghost.AppImage`.
   Then `~/Applications/Ghost.AppImage version` prints the version.
 
@@ -54,4 +54,4 @@ Ask them to start **Ghost** from the menu. The desktop asks two things: for the 
 Both need a yes. Then they click into a text field, hold the key, talk, and let go.
 
 Tell them where things are: settings in `~/.config/ghost/taste.json` (nothing there until they want something changed), past dictations
-with `ghost history`.
+with `blood-ghost history`.

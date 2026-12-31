@@ -1,0 +1,7 @@
+/// What Ghost does, and nothing about how. It can't reach the internet, files, or the desktop: `caps` is empty, so
+/// code that tries doesn't compile. Everything it needs from outside is a service in world.blood.
+Package {
+    name: "ghost"
+    caps: []
+    test_caps: [.Clock]
+}

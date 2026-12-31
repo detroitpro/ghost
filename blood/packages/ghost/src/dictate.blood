@@ -1,0 +1,75 @@
+/// One dictation from the press of the key to the text at the cursor, written in the order it happens. `defer` puts
+/// everything back however it ends, so there is no second place that has to remember it.
+namespace ghost
+
+priv const MS: u64 = 1_000_000
+/// Held at least this long, the key works like a button on a radio. Shorter is a tap: Ghost listens on until the next.
+pub const HOLD: u64 = 300 * MS
+/// Ten minutes. Then it stops by itself and reads what was said.
+pub const LIMIT: u64 = 600_000 * MS
+
+@derive(Copy, Eq, Show)
+pub enum Why { Moved, CannotType }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Written { letters: u64 }
+    /// Not at the cursor, but on the clipboard.
+    Copied { why: Why }
+    NothingHeard
+    Cancelled
+    /// The field is for passwords. Nothing was typed, copied or kept.
+    Secret
+    Failed { trouble: Trouble }
+}
+
+/// Listens until the finger says it is done. False when Escape said to drop it.
+priv fn hear(began: u64) -> bool needs { Key, Listener, Room, std.sys.Clock } fails { Trouble } {
+    Room.hush()
+    defer Room.unhush()
+    loop {
+        Listener.listen()?
+        if Key.escaped() { return false }
+        while Key.next() is .Some(press) {
+            // Down again after a tap, or up after a hold.
+            if press.down || press.at - began >= HOLD { return true }
+        }
+        if std.sys.Clock.now() - began >= LIMIT { return true }
+    }
+}
+
+/// Puts the words where the cursor is, if it is still the same field, or else on the clipboard.
+priv fn deliver(words: Words, meant: Field) -> Outcome needs { Screen, Hand, Memory } {
+    let now = Screen.field()
+    if now.secret { return .Secret }
+    Memory.keep(words, meant.app)
+    let why = Why.Moved
+    if now.id == meant.id {
+        why = .CannotType
+        if (try Hand.write(words)).is_ok() { return .Written(words.length()) }
+    }
+    match try Hand.copy(words) {
+        .Ok(_) => .Copied(why),
+        .Err(trouble) => .Failed(trouble),
+    }
+}
+
+/// Waits for the key and takes one dictation.
+pub fn once() -> Outcome needs { Key, Listener, Screen, Hand, Room, Memory, Face, std.sys.Clock } {
+    let press = Key.wait()
+    while !press.down { press = Key.wait() }
+    let field = Screen.field()
+    if field.secret { return .Secret }
+    Face.show(.Listening)
+    defer Face.show(.Resting)
+    defer Listener.stop()
+    try {
+        Listener.start()?
+        if !hear(press.at)? { return .Cancelled }
+        Face.show(.Writing)
+        let words = Listener.finish()?
+        if Key.escaped() { return .Cancelled }
+        if words.is_empty() { return .NothingHeard }
+        deliver(words, field)
+    } catch { trouble => .Failed(trouble) }
+}

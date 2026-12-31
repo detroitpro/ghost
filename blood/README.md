@@ -12,6 +12,7 @@ Shell runs only JavaScript.
 
 | Folder | What it is |
 |---|---|
+| `packages/ghost` | Ghost itself: one dictation from the key to the text. It touches nothing outside directly, so tests run whole dictations in made-up time |
 | `packages/overlay` | A see-through window that floats above the others and lets clicks through. For any program |
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
@@ -45,12 +46,35 @@ CI runs all of it except the GNOME test. That one needs GNOME Shell, so run it y
 
 ## Rules
 
+- **Not a copy of the Rust version.** The Rust code says what Ghost must do and which problems people ran into, not
+  how to build it. Before moving a part over, ask what Blood makes unnecessary. See the next section.
 - **Each package lists what it may touch** (`caps` in `package.blood`). Only the packages for Tidy and for
   downloading models will get to the internet. `overlay`, `dbus` and `pulse` have network access because a socket
   on this computer counts as one.
 - **What Ghost does better than others stays, and gets a test:** text goes straight to the cursor, the
   shortcut comes from the desktop, password fields are refused, and a dictation's sound isn't saved unless you
   turn that on.
+
+## What Blood is for here
+
+The Rust version is a background service, a desktop app, a web API between them and a client made from that API.
+In Blood it is one program, so the API, the client and the code that restarts one half when it falls over have
+nothing left to do.
+
+| Blood has | Ghost uses it for |
+|---|---|
+| Services and layers | Everything outside (key, microphone, screen, clipboard) is a service in `ghost/world.blood`. A test swaps in a made-up world |
+| A clock that tests control | A ten-minute dictation is tested in a fraction of a second, with no real waiting |
+| Tests with random stories | Any mix of presses, Escape, slow reading and broken parts, and the promises must hold after each |
+| `defer` | The microphone closes and other sound comes back however a dictation ends, said once |
+| `Redacted` | Dictated words print as `<REDACTED>`, so they can't slip into a log |
+| `linear` values | A microphone, bus or window that isn't closed doesn't compile |
+| `caps` | A package that shouldn't reach the internet can't |
+| SIMD and parallel loops | Speech to text without a C++ library |
+
+Still to use: tasks, so that reading never holds up the microphone; `@budget`, so that a test fails when the sound
+path starts asking for memory; the simulated network for `dbus` and `pulse`; `bsqlite` for the history; `pkg/ui` for
+the window.
 
 ## Numbers to beat
 

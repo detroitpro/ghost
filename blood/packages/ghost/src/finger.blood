@@ -1,0 +1,69 @@
+/// What the finger does, worked out from what the desktop sends. While a key is held, one desktop sends "down" again
+/// and again, another sends "up, down, up, down". Out of here comes one down, one up, one down, and so on.
+namespace ghost
+
+/// An up counts once this has passed without a new down.
+pub const GRACE: u64 = 50 * MS
+
+pub struct Finger {
+    priv sent: Vec<Press> = []
+    priv down: bool = false
+    priv up: Option<u64> = .None
+}
+
+/// The desktop says something about the key.
+pub fn Finger.sent(mut f: Finger, press: Press) { f.sent.push(press) }
+
+/// The next thing the finger did, if it is certain by now.
+pub fn Finger.next(mut f: Finger, now: u64) -> Option<Press> {
+    loop {
+        let sent = f.sent.get_cloned(0)
+        let when = if sent is .Some(p) { p.at } else { now }
+        if f.up is .Some(at) && when >= at + GRACE {
+            f.up = .None
+            f.down = false
+            return .Some(Press { down: false, at })
+        }
+        let press = sent ?? return .None
+        f.sent.drop_front(1)
+        if !press.down {
+            if f.down && f.up is .None { f.up = .Some(press.at) }
+        } else {
+            f.up = .None
+            if !f.down {
+                f.down = true
+                return .Some(press)
+            }
+        }
+    }
+}
+
+/// Holds the key from 100 to 900 on any desktop, with a tap at 2000 after it.
+test "one hold and one tap come out, whatever the desktop makes of it" (seed: u64, mut t: std.Tape) {
+    let sent: Vec<(u64, bool)> = [(100, true)]
+    let at: u64 = 100
+    let style = t.pick(3)
+    while at < 840 {
+        at += 5 + t.pick(45)
+        if style == 1 { sent.push((at, true)) }
+        if style == 2 {
+            sent.push((at, false))
+            sent.push((at + t.pick(9), true))
+        }
+    }
+    let rest: Vec<(u64, bool)> = [(900, false), (2000, true), (2080, false)]
+    for press in rest { sent.push(press) }
+    let f = Finger {}
+    let i: u64 = 0
+    let seen: Vec<(bool, u64)> = []
+    let now: u64 = 0
+    while now < 3000 {
+        now += 1 + t.pick(400)
+        while i < sent.len() && sent[i].0 <= now {
+            f.sent(Press { down: sent[i].1, at: sent[i].0 * MS })
+            i += 1
+        }
+        while f.next(now * MS) is .Some(p) { seen.push((p.down, p.at / MS)) }
+    }
+    assert seen == [(true, 100), (false, 900), (true, 2000), (false, 2080)]
+}

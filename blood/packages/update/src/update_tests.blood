@@ -1,0 +1,79 @@
+/// Signatures that the real minisign 0.12 made, with a key made for this test and thrown away.
+namespace update
+
+priv const PUBLIC: str = "untrusted comment: minisign public key 3CB6971D673B47D1\nRWTRRztnHZe2POaN0MgDpS8KeQthWjCr2KrptRazj7uUCfL8Xrsi2JVf"
+priv const OTHER: str = "RWR1g+1x8Vlfseq7Em6G4DyGAth0FJWXuFtLXHDZX5LWOttoAMc6Fi1m"
+priv const NEW: str = "untrusted comment: signature from a test\nRUTRRztnHZe2PCFaZJD24wBTeSgdOYj1EH+x15mO/9mN2AFdAsP46XBhjmG3cJZ/XfGFW0NHpwPAYJ78e4bJjxY8/Gj05yfFaAk=\ntrusted comment: timestamp:1798761600\tfile:ghost_2027.1.0.deb\tversion:2027.1.0\nuWK5cjjX16sAEPTcReco6StXnE7w0MYqwu/V7fl+CA45nwixTn8nKLguip079J+qJbxjJ/NHCHpem/CLd01UDw==\n"
+priv const OLD: str = "untrusted comment: signature from minisign secret key\nRWTRRztnHZe2PMj41C+vreo1VSpWu+PSw9d3l+DW1juSNGNj4tWDviZCXOFPqIns93aJ1MPzie5mGIgnVJc+E8zHPKAe4b8d6wc=\ntrusted comment: old way\nRTsYlh/SbsjirOP3B0TzlW9mtxVzsoeFkDIX12jVydMlPCq6px5ByzvefMys8/tiWqG7xqjvT+rde4z8CCWRBA==\n"
+priv const CONTENT: str = "A new Ghost, as far as this test knows.\n"
+
+priv fn of(content: str) -> [u8; 64] { std.crypto.blake2b_512(std.bytes.of_str(content).view_of()) }
+
+priv fn why(key: str, signature: str, content: str) -> str {
+    let got = try { Key.parse(key)?.check(signature, of(content))? }
+    match got { .Ok(_) => "", .Err(d) => d.what.clone() }
+}
+
+test "a file that the key signed is trusted, and says what it is" {
+    assert Key.parse(PUBLIC)?.check(NEW, of(CONTENT))? == Signed { file: "ghost_2027.1.0.deb", version: Version { year: 2027, month: 1, count: 0 } }
+}
+
+test "one other letter in the file, the key or what it says is enough not to" {
+    assert why(PUBLIC, NEW, CONTENT) == ""
+    assert why(PUBLIC, NEW, "a new Ghost, as far as this test knows.\n") == "the file isn't what was signed"
+    assert why(OTHER, NEW, CONTENT) == "signed with another key"
+    assert why(PUBLIC, NEW.replace("version:2027.1.0", "version:2027.2.0"), CONTENT) == "its name isn't what was signed"
+    assert why(PUBLIC, NEW.replace("ghost_2027", "ghost_2028"), CONTENT) == "its name isn't what was signed"
+    // Its own way of signing, older than the names and versions we need.
+    assert why(PUBLIC, OLD, CONTENT) == "not a signature"
+}
+
+test "every byte of a signature counts" {
+    let lines = [l.clone() for l in NEW.trim().split("\n")]
+    for line in [1u64, 3] {
+        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(lines[line]).view_of(), .Standard)?
+        for i in 0..bytes.len() {
+            let wrong = bytes.clone()
+            wrong[i] = wrong[i] ^ 1
+            let all = ""
+            for l in 0..4u64 { all.push("${if l == line { std.enc.base64_str(wrong.view_of(), .Standard) } else { lines[l].clone() }}\n") }
+            assert why(PUBLIC, all, CONTENT) != ""
+        }
+    }
+}
+
+test "anything else isn't a signature" {
+    for text in ["", "\n\n\n", "a\nb\ntrusted comment: c\nd", NEW.replace("trusted comment: ", "comment: "), "$NEW\nmore"] {
+        assert why(PUBLIC, text, CONTENT) != ""
+    }
+    assert (try Key.parse("")).is_err() && (try Key.parse("RWRTRRztnHZe2POa")).is_err() && (try Key.parse("?")).is_err()
+}
+
+priv fn v(text: str) -> Version { Version.parse(text) ?? Version { year: 0, month: 0, count: 0 } }
+
+test "versions are dates and not decimals" {
+    assert v("2026.12.15").newer_than(v("2026.12.9")) && v("2027.1.0").newer_than(v("2026.12.15")) && v("2027.10.0").newer_than(v("2027.9.30"))
+    assert !v("2026.12.15").newer_than(v("2026.12.15")) && !v("2026.12.9").newer_than(v("2026.12.15"))
+    for text in ["", "2026.12", "2026.12.1.2", "2026.12.x", "v2026.12.1", "-1.2.3", "2026..1"] { assert Version.parse(text) == .None }
+    assert v("2026.12.15").name() == "2026.12.15"
+}
+
+priv const FROM: str = "https://github.com/detroitpro/ghost/releases/download/"
+
+priv fn list(version: str, url: str) -> str {
+    let signature = std.enc.base64_str(std.bytes.of_str(NEW).view_of(), .Standard)
+    "{\"version\":\"$version\",\"notes\":\"What is new\",\"pub_date\":\"2027-01-01T00:00:00Z\",\"platforms\":{\"linux-x86_64-deb\":{\"signature\":\"$signature\",\"url\":\"$url\"}}}"
+}
+
+test "the list offers only what is newer, for this kind of installation, from Ghost's own address" {
+    let mine = Version { year: 2026, month: 12, count: 15 }
+    let url = "${FROM}v2027.1.0/ghost_2027.1.0.deb"
+    let got = offer(list("2027.1.0", url), "linux-x86_64-deb", mine, FROM)?
+    assert got == .Some(Offer { version: Version { year: 2027, month: 1, count: 0 }, url: url.clone(), signature: NEW.clone() })
+    assert offer(list("2026.12.15", url), "linux-x86_64-deb", mine, FROM)? == .None
+    assert offer(list("2026.12.9", url), "linux-x86_64-deb", mine, FROM)? == .None
+    assert (try offer(list("2027.1.0", url), "linux-x86_64-appimage", mine, FROM)).is_err()
+    assert (try offer(list("2027.1.0", "https://example.com/ghost.deb"), "linux-x86_64-deb", mine, FROM)).is_err()
+    assert (try offer(list("2027.1.0", "--output=/etc/passwd"), "linux-x86_64-deb", mine, FROM)).is_err()
+    assert (try offer("<html>Not found</html>", "linux-x86_64-deb", mine, FROM)).is_err()
+}

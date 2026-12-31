@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # One dictation from the key to the text, without a desktop: a stand-in for the portal presses the key and keeps what is
 # typed, and a made-up microphone plays a recording. gnome/test.sh does it in real windows. Needs what
-# apps/mic_try/test.sh needs, python3-gi, and the models that apps/read_try/test.sh downloads.
+# apps/mic_try/test.sh needs, python3-gi, and the models that apps/read_try/test.sh downloads. With GHOST=FILE it tests
+# that program and builds none.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ -z ${WORK:-} ]]; then
   WORK=$(mktemp -d)
   models=${XDG_CACHE_HOME:-$HOME/.cache}/ghost/blood
   export WORK models
-  (cd "$here/../.." && blood build --release linux.main -o "$WORK/ghost")
+  if [[ -n ${GHOST:-} ]]; then cp "$GHOST" "$WORK/ghost"
+  else (cd "$here/../.." && blood build --release linux.main -o "$WORK/ghost"); fi
   mkdir -m 700 "$WORK/run" "$WORK/home"
   mkdir -p "$WORK/home/.config/ghost"
   echo '{ "dictionary": [{ "term": "DINO", "sounds_like": ["dinosaurs"] }], "snippets": [{ "say": "can fly", "write": "can dance" }] }' \

@@ -8,7 +8,15 @@ pub struct Press { pub down: bool, pub at: u64 }
 
 /// Why something outside didn't work.
 @derive(Copy, Eq, Show)
-pub enum Trouble { NoKey, NoMicrophone, NoModel, CannotType, CannotCopy }
+pub enum Trouble {
+    NoKey
+    NoMicrophone
+    NoModel
+    CannotType
+    CannotCopy
+    /// Ghost was asked to stop. That's no trouble for anyone.
+    Stopped
+}
 
 /// The dictation key. Down and up always take turns: see `Finger`.
 pub service Key {

@@ -15,7 +15,7 @@ pub fn watch_key(app: str, key: str, w: Wires)
     let _ = w.wanted.send(.Ask(bound.trigger.clone()))
     loop {
         if p.press(bound.session, "dictate", NEVER)? is .Some(down) {
-            let _ = w.presses.send(ghost.Press { down, at: std.sys.Clock.now() })
+            let _ = w.presses.send(.Some(ghost.Press { down, at: std.sys.Clock.now() }))
         }
     }
 }
@@ -79,7 +79,7 @@ pub layer Keys(w: Wires): ghost.Key
     fn next() -> Option<ghost.Press> {
         let now = std.sys.Clock.now()
         w.finger.with_mutex { mut f =>
-            while w.presses.try_recv() is .Ok(press) { f.sent(press) }
+            while w.presses.try_recv() is .Ok(sent) { if sent is .Some(press) { f.sent(press) } }
             f.next(now)
         }
     }
@@ -87,9 +87,11 @@ pub layer Keys(w: Wires): ghost.Key
         w.finger.with_mutex { mut f =>
             loop {
                 if f.next(std.sys.Clock.now()) is .Some(press) { return press }
+                if w.is_renewed() { fail .Stopped }
                 let sent = w.presses.recv_timeout(if f.unsure() { ghost.GRACE } else { NEVER })
                 match sent {
-                    .Ok(press) => f.sent(press),
+                    .Ok(.Some(press)) => f.sent(press),
+                    .Ok(.None) => {},
                     .Err(.Timeout) => {},
                     .Err(.Closed) => fail .NoKey,
                 }

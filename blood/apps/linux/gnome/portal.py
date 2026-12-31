@@ -13,6 +13,8 @@ from gi.repository import Gio, GLib
 PORTAL = "org.freedesktop.portal"
 MUTTER = "org.gnome.Mutter.RemoteDesktop"
 PATH = "/org/freedesktop/portal/desktop"
+NOTES = "org.freedesktop.Notifications"
+NOTES_PATH = "/org/freedesktop/Notifications"
 OPTIONS = '<arg type="a{sv}" direction="in"/>'
 HANDLE = '<arg type="o" direction="out"/>'
 SESSION = '<arg type="o" direction="in"/>'
@@ -38,7 +40,13 @@ NODE = Gio.DBusNodeInfo.new_for_xml(f"""<node>
 <interface name="{PORTAL}.Session"><method name="Close"/></interface>
 <interface name="org.mpris.MediaPlayer2.Player"><method name="Pause"/><method name="Play"/>
 <property name="PlaybackStatus" type="s" access="read"/></interface>
+<interface name="{NOTES}">
+<method name="Notify">{TEXT}<arg type="u" direction="in"/>{TEXT}{TEXT}{TEXT}
+<arg type="as" direction="in"/>{OPTIONS}<arg type="i" direction="in"/>
+<arg type="u" direction="out"/></method>
+</interface>
 <interface name="dev.ghost.Test">
+<method name="Click">{TEXT}</method>
 <method name="Press">{TEXT}<arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="Seen"><arg type="as" direction="out"/></method>
 <method name="Typed"><arg type="s" direction="out"/></method>
@@ -85,6 +93,14 @@ def on_call(_bus, sender, path, interface, member, body, answer):
                 bus.emit_signal(owner, PATH, f"{PORTAL}.GlobalShortcuts", kind, signal)
                 return answer.return_value(GLib.Variant("(b)", (True,)))
         return answer.return_value(GLib.Variant("(b)", (False,)))
+    if member == "Notify":
+        seen.append(f"notification: {args[3]}")
+        return answer.return_value(GLib.Variant("(u)", (len(seen),)))
+    if member == "Click":
+        number = next(i for i, what in enumerate(seen, 1) if what.startswith("notification"))
+        pressed = GLib.Variant("(us)", (number, args[0]))
+        bus.emit_signal(None, NOTES_PATH, NOTES, "ActionInvoked", pressed)
+        return answer.return_value(None)
     if member == "Seen":
         return answer.return_value(GLib.Variant("(as)", (seen,)))
     if member in ("Pause", "Play"):
@@ -133,9 +149,13 @@ for one in NODE.interfaces:
     if "mpris" in one.name:
         value = lambda *args: GLib.Variant("s", player[args[4]])  # noqa: E731
         register("/org/mpris/MediaPlayer2", one, on_call, value, None)
+    elif one.name == NOTES:
+        register(NOTES_PATH, one, on_call, None, None)
     elif one.name != f"{PORTAL}.Session":
         register(PATH, one, on_call, None, None)
 Gio.bus_own_name_on_connection(bus, "org.mpris.MediaPlayer2.test", 0, None, None)
+if alone:
+    Gio.bus_own_name_on_connection(bus, NOTES, 0, None, None)
 Gio.bus_own_name_on_connection(
     bus, f"{PORTAL}.Desktop", 0, lambda *_: print("ready", flush=True), None
 )

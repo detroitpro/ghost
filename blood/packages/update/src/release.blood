@@ -1,0 +1,30 @@
+/// The list that comes with every release, `latest.json`: its version, and a file for each kind of installation.
+namespace update
+
+@derive(std.Json)
+priv struct File { signature: str, url: str }
+
+@derive(std.Json)
+priv struct Latest { version: str, platforms: std.Map<str, File> }
+
+/// A version that is newer than ours.
+@derive(Eq, Show)
+pub struct Offer {
+    pub version: Version
+    pub url: str
+    /// As minisign writes it.
+    pub signature: str
+}
+
+/// What the list offers for `kind`, such as `linux-x86_64-deb`, when it is newer than `mine`. Only addresses that start
+/// with `from` count.
+pub fn offer(list: str, kind: str, mine: Version, from: str) -> Option<Offer> fails { Doubt } {
+    let latest = std.json.decode<Latest>(list) catch { bad => fail Doubt { what: "a list that can't be read: ${bad.format()}" } }
+    let .Some(version) = Version.parse(latest.version) else { fail Doubt { what: "a list without a version" } }
+    if !version.newer_than(mine) { return .None }
+    let .Some(file) = latest.platforms.get_cloned_str(kind) else { fail Doubt { what: "${version.name()} has nothing for $kind" } }
+    if !file.url.starts_with(from) { fail Doubt { what: "a file from somewhere else" } }
+    let text = std.enc.base64_decode_vec(std.bytes.of_str(file.signature.trim()).view_of(), .Standard) catch { std.Malformed { .. } => fail Doubt { what: "not a signature" } }
+    let signature = std.text.from_utf8(text) catch { std.Malformed { .. } => fail Doubt { what: "not a signature" } }
+    .Some(Offer { version, url: file.url.clone(), signature })
+}

@@ -1,0 +1,19 @@
+/// Ghost's versions are dates: year, month, and the how-manieth of that month, such as 2026.12.15.
+namespace update
+
+@derive(Copy, Eq, Show)
+pub struct Version { pub year: u64, pub month: u64, pub count: u64 }
+
+pub fn Version.parse(text: str) -> Option<Version> {
+    let parts = [std.text.parse_u64(p) catch { std.Malformed { .. } | std.Overflow { .. } => return .None } for p in text.trim().split(".")]
+    if parts.len() != 3 { return .None }
+    .Some(Version { year: parts[0], month: parts[1], count: parts[2] })
+}
+
+pub fn Version.newer_than(a: Version, b: Version) -> bool {
+    if a.year != b.year { return a.year > b.year }
+    if a.month != b.month { return a.month > b.month }
+    a.count > b.count
+}
+
+pub fn Version.name(v: Version) -> str { "${v.year}.${v.month}.${v.count}" }

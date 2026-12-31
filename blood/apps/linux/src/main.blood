@@ -16,13 +16,27 @@ pub enum Do {
         @cli.Command(help: "Forget all of them, for good")
         clear: bool,
     }
+    /// Get the newest Ghost now. It looks on its own once a day too, unless `"updates": false` is in taste.json.
+    Update {
+        @cli.Command(help: "The name the desktop knows the Ghost by that runs", default: "heka-ghost-desktop")
+        app: str,
+    }
+    /// Which Ghost this is.
+    Version
+    /// What `ghost update` runs as root: checks the signature of a package and installs it.
+    Install {
+        @cli.Command(positional: true, help: "The package")
+        file: str,
+        @cli.Command(positional: true, help: "Its signature, as minisign writes it")
+        signature: str,
+    }
 }
 
 @derive(cli.Command)
 pub struct Options {
-    @cli.Command(help: "The speech model, a .tzf file", default: "/usr/share/ghost/en-ru-uk.tzf")
+    @cli.Command(help: "The speech model, a .tzf file. Empty is the one that came with Ghost", default: "")
     model: str,
-    @cli.Command(help: "The model that hears where a voice is", default: "/usr/share/ghost/silero_vad.onnx")
+    @cli.Command(help: "The model that hears where a voice is. Empty is the one that came with Ghost", default: "")
     voice: str,
     @cli.Command(help: "The key to ask the desktop for. You can choose another in its window", default: "F9")
     key: str,
@@ -34,9 +48,10 @@ pub struct Options {
     hello: bool,
 }
 
-/// Dictation after dictation, until the desktop goes away or takes the key back. Says why it stopped.
-priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
-    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+/// Dictation after dictation, until the desktop goes away or takes the key back. Says why it stopped. When a new
+/// version is in place, it goes on as that one and never comes back.
+priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { desktop.Refusal } {
     let lines = std.sync.Shared.new_mutex<desktop.Lines>(desktop.Lines.open(o.app)?)
     defer std.sync.Shared.release_mutex_with(move lines) { move l => desktop.Lines.close(move l) }
@@ -44,6 +59,7 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
     defer std.sync.Shared.release_mutex_with(move screen) { move s => desktop.Screen.close(move s) }
     let w = Wires.new()
     defer Wires.release(move w)
+    let s = seat()
     scope {
         let key = fork { watch_key(o.app, o.key, w)? }
         let escape = fork { watch_escape(o.app, o.hello, lines, w) }
@@ -53,22 +69,26 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
         let paper = fork { keep_clipboard(w) }
         let float = fork { float(w) }
         let past = fork { keep_history(w) }
+        let new = fork { stay_new(o.app, s, w) }
         provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(w), Cancel(w), Ear(w), Quiet(w), Paper(w), Bubble(w), TasteFile, Past(w) } {
             loop {
                 let outcome = ghost.once()
                 let note = lines.with_mutex { mut l => std.mem.take(mut l.note) }
                 if !note.is_empty() { std.sys.Stdio.eprintln(note) }
-                if outcome == .Failed(.NoKey) || lines.with_mutex({ l => l.broken }) { break }
+                if outcome == .Failed(.NoKey) || outcome == .Failed(.Stopped) || lines.with_mutex({ l => l.broken }) { break }
             }
         }
         w.hang_up()
         std.tasks.Task.cancel(move escape)
         std.tasks.Task.cancel(move paper)
+        std.tasks.Task.cancel(move new)
         std.tasks.Task.join_ok(move ear)
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move quiet)
         std.tasks.Task.join_ok(move float)
         std.tasks.Task.join_ok(move past)
+        // The sound is back, and everything is written down. The rest ends with this program.
+        if w.is_renewed() { start_again(s, said) }
         if std.tasks.Task.is_finished(key) {
             match std.tasks.Task.join(move key) {
                 .Ok(_) => .Broken("the key stopped"),
@@ -83,15 +103,27 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
 
 priv const SECOND: i64 = 1_000_000_000
 
-priv fn run(o: Options) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+/// Puts the new version in place of this program, with the same words it was started with.
+priv fn start_again(s: Seat, said: Vec<str>) needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Stdio } {
+    let path = if s is .AppImage(image) { image.clone() } else { PROGRAM }
+    let words: Vec<str> = [path.clone()]
+    words.append_move(said.clone())
+    // Whoever just updated wants to see that it worked.
+    if !words.contains("--hello") { words.push("--hello") }
+    std.sys.exec_replace(path, words, std.sys.Env.snapshot()) catch { e => std.sys.Stdio.eprintln("ghost: can't start the new version: $e") }
+    std.sys.Process.exit(1)
+}
+
+priv fn run(o: Options, said: Vec<str>) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
-    let m = tinyasr.Model.load(std.sys.Fs.read(o.model)?)?
-    let v = tinyasr.Vad.load(std.sys.Fs.read(o.voice)?)?
+    let s = seat()
+    let m = tinyasr.Model.load(std.sys.Fs.read(if o.model.is_empty() { std.path.join(share(s), "en-ru-uk.tzf") } else { o.model })?)?
+    let v = tinyasr.Vad.load(std.sys.Fs.read(if o.voice.is_empty() { std.path.join(share(s), "silero_vad.onnx") } else { o.voice })?)?
     let pause: i64 = SECOND
     loop {
         let begin = std.sys.Clock.now()
-        let why = serve(o, m, v) catch { e => e }
+        let why = serve(o, said, m, v) catch { e => e }
         // The longer it doesn't work, the less often we try. After a good minute it's a new problem.
         pause = if std.sys.Clock.now() - begin > 60_000 * MS { SECOND } else { std.num.min(pause * 2, 30 * SECOND) }
         match why {
@@ -118,14 +150,24 @@ priv fn run(o: Options) -> u8
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
-            let what = cli.parse<Do>(std.os.args())?
+            let said = std.os.args()
+            let what = cli.parse<Do>(said)?
             // Tasks side by side may not read the real environment, so they get a copy.
             let environment = std.sys.Env.snapshot()
-            provide { std.sys.Env.Fixed(move environment) } {
+            provide { std.sys.Env.Fixed(move environment), std.sys.ProcSys } {
                 match what {
-                    .Listen(options) => run(options)?,
+                    .Listen(options) => run(options, said)?,
                     .History { words, most, clear } => {
                         if clear { forget_all()? } else { look_up(spaced(words), most)? }
+                        0
+                    },
+                    .Update { app } => update_now(app)?,
+                    .Version => {
+                        std.sys.Stdio.write_out(if version(seat()) is .Some(v) { "${v.name()}\n" } else { "built from the source\n" })?
+                        0
+                    },
+                    .Install { file, signature } => {
+                        install(file, signature)?
                         0
                     },
                 }
@@ -136,6 +178,8 @@ pub fn main() -> u8 {
             tinyasr.TzfError { message } => { std.sys.Stdio.eprintln("ghost: $message")
                 1 },
             tinyasr.VadError { message } => { std.sys.Stdio.eprintln("ghost: $message")
+                1 },
+            Stuck { why } => { std.sys.Stdio.eprintln(if why.is_empty() { "ghost: not updated" } else { "ghost: $why" })
                 1 },
             history.Error.Broken { what } => { std.sys.Stdio.eprintln("ghost: $what")
                 1 },

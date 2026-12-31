@@ -2,7 +2,9 @@
 Package {
     name: "linux"
     entry: "linux.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    // Only to start again as a new version, which takes the place of this program: `execve`.
+    ffi: Ffi {}
     deps: [
         Dep { name: "clipboard", caps: [.Env, .Fs, .Net] }
         Dep { name: "desktop", caps: [.Clock, .Env, .Net] }
@@ -14,6 +16,7 @@ Package {
         Dep { name: "overlay", caps: [.Env, .Fs, .Net] }
         Dep { name: "pulse", caps: [.Clock, .Env, .Fs, .Net] }
         Dep { name: "tinyasr", caps: [.Scheduler] }
+        Dep { name: "update", caps: [] }
         Dep { name: "x11", caps: [.Env, .Fs, .Net] }
     ]
 }

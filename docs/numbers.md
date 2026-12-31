@@ -14,7 +14,7 @@ i5-11600K from 2021, without using a graphics card.
 | **47 MB, everything included** | program 6.5 MB, speech model 38.3 MB, voice detector 2.2 MB | 2.5 GB (72 MB installed, 2.4 GB for the speech model): **50 times less** |
 | **One download of 38 MB, and it works** | the package has the speech model in it and needs only the C library (glibc 2.38: Ubuntu 24.04 and 26.04, Debian 13) | 82 MB, then 2.4 GB for the speech model |
 | **Nothing runs until you press the key** | 0.0% of one core over 10 seconds, microphone closed | not measured |
-| **Your voice never leaves your computer** | nothing in the program connects to another computer. The speech model couldn't even if it wanted to: its package has no network access (`caps`). The microphone's package does, because a socket on this computer counts as one | the same promise |
+| **Your voice never leaves your computer** | the program connects to no other computer. Once a day it has `curl` ask GitHub for the number of the newest version, with nothing about you in the question, and you can turn that off. The speech model couldn't connect even if it wanted to: its package has no network access (`caps`). The microphone's package does, because a socket on this computer counts as one | the same promise |
 | **Ready in a second** | 1.0 s from starting the program to the key working, model loaded | not measured |
 
 ## The rest
@@ -50,7 +50,8 @@ English. Only English was tested.
 - **That it is as accurate as Parakeet.** It isn't: about 8 words in 100 are wrong against 6. The Rust version uses the full-size
   Parakeet, which wasn't tested on these recordings.
 - **Anything about other languages, or about other apps.** Nobody measured it.
-- **"Nothing connects to another computer" once Tidy is in.** Tidy sends the text, never the sound, to the AI service someone chose. Then
+- **"Ghost never uses the internet."** It looks for new versions. What never leaves is your voice and your words.
+- **"Your words never leave" once Tidy is in.** Tidy sends the text, never the sound, to the AI service someone chose. Then
   the sentence has to say so.
 - **"50 times less"** counts the speech model. The program alone is 11 times smaller.
 

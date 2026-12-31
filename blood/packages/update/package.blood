@@ -1,0 +1,5 @@
+/// New versions of Ghost: whether there is one, and whether a file really is it.
+Package {
+    name: "update"
+    caps: []
+}

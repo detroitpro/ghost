@@ -28,6 +28,8 @@ priv fn hold(words: ghost.Words, w: Wires) -> Option<ghost.Words>
 priv fn hand_out(words: ghost.Words, w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net } fails { x11.Error } {
     let c = clipboard.Clipboard.hold(std.Redacted.new(words.reveal().to_owned()))?
     defer clipboard.Clipboard.close(move c)
+    w.hold(true)
+    defer w.hold(false)
     let _ = w.copied.send(true)
     c.serve()?
 }

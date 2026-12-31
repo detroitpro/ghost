@@ -1,0 +1,60 @@
+/// Whether a file comes from whoever has Ghost's secret key, in the format of minisign. What is signed is not only the
+/// file, but its name and version too, so nobody can pass off an old Ghost as a new one.
+namespace update
+
+/// Why we don't trust it.
+@derive(Eq, Show)
+pub struct Doubt { pub what: str }
+
+priv fn doubt(what: str) -> Doubt { Doubt { what: what.clone() } }
+
+/// The public half of the key.
+@derive(Copy)
+pub struct Key { priv id: [u8; 8], priv point: [u8; 32] }
+
+priv const KEY: u64 = 2 + 8 + 32
+priv const SIGNATURE: u64 = 2 + 8 + 64
+
+priv fn decode(line: str) -> Vec<u8> fails { Doubt } {
+    std.enc.base64_decode_vec(std.bytes.of_str(line.trim()).view_of(), .Standard) catch { std.Malformed { .. } => fail doubt("a line that can't be read") }
+}
+
+/// Reads a key file: a line about it, and the key.
+pub fn Key.parse(text: str) -> Key fails { Doubt } {
+    let lines = [l.clone() for l in text.trim().split("\n")]
+    let all = decode(lines[lines.len() - 1])?
+    if all.len() != KEY || all[0] != 'E' || all[1] != 'd' { fail doubt("not a key") }
+    let k = Key { id: [0; 8], point: [0; 32] }
+    for i in 0..8u64 { k.id[i] = all[2 + i] }
+    for i in 0..32u64 { k.point[i] = all[10 + i] }
+    k
+}
+
+/// What the makers of a file say it is.
+@derive(Eq, Show)
+pub struct Signed { pub file: str, pub version: Version }
+
+/// Checks the signature of a file whose BLAKE2b-512 is `hash`, and gives what was signed.
+pub fn Key.check(k: Key, signature: str, hash: [u8; 64]) -> Signed fails { Doubt } {
+    let lines = [l.clone() for l in signature.trim().split("\n")]
+    let mark = "trusted comment: "
+    if lines.len() != 4 || !lines[2].starts_with(mark) { fail doubt("not a signature") }
+    let first = decode(lines[1])?
+    // `ED` signs the hash, as every minisign of the last years does. The old `Ed` signed the file itself.
+    if first.len() != SIGNATURE || first[0] != 'E' || first[1] != 'D' { fail doubt("not a signature") }
+    for i in 0..8u64 { if first[2 + i] != k.id[i] { fail doubt("signed with another key") } }
+    let of_file = first.view_of()[10..SIGNATURE]
+    if std.crypto.ed25519_verify_bytes(k.point, hash, of_file) != .Valid { fail doubt("the file isn't what was signed") }
+    let says = lines[2][mark.len()..].clone()
+    let both = std.bytes.Bytes.new()
+    both.push_bytes(of_file)
+    both.push_bytes(std.bytes.of_str(says).view_of())
+    if std.crypto.ed25519_verify_bytes(k.point, both.view_of(), decode(lines[3])?.view_of()) != .Valid { fail doubt("its name isn't what was signed") }
+    let (file, version) = ("", "")
+    for part in says.split("\t") {
+        if part.starts_with("file:") { file = part["file:".len()..].clone() }
+        if part.starts_with("version:") { version = part["version:".len()..].clone() }
+    }
+    let .Some(v) = Version.parse(version) else { fail doubt("signed without a version") }
+    Signed { file, version: v }
+}

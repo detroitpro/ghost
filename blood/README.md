@@ -21,8 +21,9 @@ Shell runs only JavaScript.
 | `packages/look` | What Ghost looks like, as pixels: the bubble and its letters |
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
+| `packages/update` | Whether there is a newer Ghost, and whether a file really is it: versions, the list of a release, signatures of minisign |
 | `packages/tinyasr` | Speech to text with Telegram's TinyASR models. For any program |
-| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. `ghost history` finds past ones. No settings window or Tidy yet |
+| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. `ghost history` finds past ones. It keeps itself new. No settings window or Tidy yet |
 | `apps/hear` | The first dictation in Blood: listens for some seconds and prints what was said |
 | `apps/read_try` | Reads recordings with a speech model and says how long it took |
 | `apps/bubble` | Shows the bubble alone. Tries `overlay` |
@@ -48,6 +49,7 @@ apps/linux/test.sh                      # a whole dictation, with a stand-in for
 apps/linux/try.sh                       # Ghost in Blood on your own desktop, with a free key, next to an installed Ghost
 apps/linux/package.sh 2027.1.0 /tmp/p    # the Debian package. It takes the Rust version's place
 apps/linux/package_test.sh /tmp/p/*.deb # installs and removes it on clean systems, in Docker
+apps/linux/update_test.sh               # updates Ghost from a made-up GitHub. Needs Docker and minisign
 apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
 apps/linux/gnome/test.sh real           # the same with GNOME's own portal, and clicks through its questions
 apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time
@@ -75,12 +77,26 @@ Dictations are kept for 7 days, as text, never as sound, and never from a passwo
 with "plan" in them, `ghost history --clear` forgets all, and `"history_days": 0` keeps none. What is let go leaves no trace
 in the file.
 
+## New versions
+
+Once a day Ghost asks GitHub for the newest version. When there is one, a notification says so, and a click on it updates Ghost and
+starts it again, never in the middle of a dictation. After "Later" it asks again in a week. `ghost update` does the same at once, and
+`"updates": false` in `taste.json` stops it from looking on its own.
+
+- **Getting it** is left to `curl`, or `wget` where there is no `curl`. They ask for one file and send nothing about the computer or its user.
+- **Nothing is installed without a good signature.** It covers the file, its name and its version, so an old Ghost can't pass for a new
+  one. The public key comes with Ghost (`apps/linux/release.pub`), and `packages/update` checks with it.
+- **The Debian package** needs the password, which the desktop asks for. What then runs as root is Ghost again, and it checks a copy of
+  its own, because the first one could be swapped in between. `apt-get` does the rest.
+- **The AppImage** is swapped in one move, after the new one has shown that it runs here.
+- **One you built yourself** never replaces itself.
+
 ## Rules
 
 - **Not a copy of the Rust version.** The Rust code says what Ghost must do and which problems people ran into, not
   how to build it. Before moving a part over, ask what Blood makes unnecessary. See the next section.
 - **Each package lists what it may touch** (`caps` in `package.blood`). Only the packages for Tidy and for
-  downloading models will get to the internet. `overlay`, `dbus` and `pulse` have network access because a socket
+  downloading models will get to the internet. New versions come by way of `curl`. `overlay`, `dbus` and `pulse` have network access because a socket
   on this computer counts as one.
 - **What Ghost does better than others stays, and gets a test:** text goes straight to the cursor, the
   shortcut comes from the desktop, password fields are refused, and a dictation's sound isn't saved unless you

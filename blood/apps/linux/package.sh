@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Makes Ghost's Debian package. It has the name of the Rust version's, so it takes its place, and keeps its key, its
 # permissions and starting at login. Needs dpkg-deb and the models that apps/read_try/test.sh downloads.
+# With GHOST=FILE it packs that program and builds none. With KEY=FILE it trusts that key for updates, for tests.
 # Usage: blood/apps/linux/package.sh VERSION OUT_DIR
 set -euo pipefail
 umask 022
@@ -15,12 +16,17 @@ trap 'rm -rf "$work"' EXIT
 chmod 755 "$work"
 put() { install -D -m "$1" "$2" "$work/$3"; } # MODE FROM TO
 
-(cd "$root/blood" && blood build --release linux.main -o "$work/ghost")
-put 755 "$work/ghost" usr/bin/ghost && rm "$work/ghost"
+if [[ -z ${GHOST:-} ]]; then
+  (cd "$root/blood" && blood build --release linux.main -o "$work/ghost")
+  put 755 "$work/ghost" usr/bin/ghost && rm "$work/ghost"
+else put 755 "$GHOST" usr/bin/ghost; fi
 # What the Rust version's entry in someone's own autostart folder calls.
 printf '#!/bin/sh\nexec /usr/bin/ghost\n' >"$work/old" && put 755 "$work/old" "usr/bin/$name" && rm "$work/old"
 put 644 "$models/en-ru-uk.tzf" usr/share/ghost/en-ru-uk.tzf
 put 644 "$models/silero_vad.onnx" usr/share/ghost/silero_vad.onnx
+put 644 "${KEY:-$here/release.pub}" usr/share/ghost/release.pub
+echo "$version" >"$work/version" && put 644 "$work/version" usr/share/ghost/version && rm "$work/version"
+put 644 "$here/dev.heka.ghost.policy" usr/share/polkit-1/actions/dev.heka.ghost.policy
 for file in extension.js metadata.json; do
   put 644 "$root/apps/desktop/gnome-shell/ghost-desktop@heka.dev/$file" \
     "usr/share/gnome-shell/extensions/ghost-desktop@heka.dev/$file"
@@ -56,11 +62,11 @@ Architecture: amd64
 Maintainer: Ghost <https://github.com/detroitpro/ghost/issues>
 Installed-Size: $(du -sk --exclude=DEBIAN "$work" | cut -f1)
 Depends: libc6 (>= 2.38)
-Recommends: pipewire-pulse | pulseaudio, xdg-desktop-portal, xwayland
+Recommends: curl | wget, pipewire-pulse | pulseaudio, pkexec, xdg-desktop-portal, xwayland
 Section: utils
 Priority: optional
 Homepage: https://github.com/detroitpro/ghost
 Description: Hold a key, talk, and the words are at your cursor
- Ghost turns speech into text on this computer. Nothing is sent anywhere.
+ Ghost turns speech into text on this computer. What you say never leaves it.
 CONTROL
 dpkg-deb --root-owner-group --build "$work" "$out/${name}_${version}_amd64.deb"

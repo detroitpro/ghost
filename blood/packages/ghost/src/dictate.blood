@@ -78,7 +78,7 @@ priv fn deliver(words: Words, meant: Field) -> Outcome needs { Desk, Clipboard, 
 /// What to tell someone about how it ended. Empty when they can see it for themselves.
 pub fn Outcome.message(o: Outcome) -> str {
     match o {
-        .Written(_) | .Cancelled => "",
+        .Written(_) | .Cancelled | .Failed(.Stopped) => "",
         .Copied(.Halfway) => "Only a part was typed. All of it is on your clipboard: press Ctrl+V",
         .Copied(_) => "On your clipboard. Press Ctrl+V",
         .NothingHeard => "I heard nothing",

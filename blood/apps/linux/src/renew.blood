@@ -1,0 +1,348 @@
+/// New versions. Ghost looks once a day, asks, and puts the new one in its own place. What it fetches comes from Ghost's
+/// releases on GitHub and says nothing about this computer or who uses it.
+namespace linux
+
+priv const LIST: str = "https://github.com/detroitpro/ghost/releases/latest/download/latest.json"
+priv const FROM: str = "https://github.com/detroitpro/ghost/releases/download/"
+priv const NAME: str = "heka-ghost-desktop"
+priv const PROGRAM: str = "/usr/bin/ghost"
+
+priv const MINUTE: i64 = 60
+priv const DAY: i64 = 24 * 60 * MINUTE
+/// Someone who said "later" is left alone for this long.
+priv const LATER: i64 = 7 * DAY
+
+/// How this Ghost got here, which says how a new one does.
+@derive(Eq, Show)
+pub enum Seat {
+    /// By the package of Debian or Ubuntu.
+    Package
+    /// One file that holds all of it.
+    AppImage { path: str }
+    /// Built from the source. It never replaces itself.
+    Loose
+}
+
+/// Other programs come as an AppImage too, and what they start has their name in its environment. So only the folder we
+/// run from counts.
+pub fn seat() -> Seat needs { std.sys.Env, std.sys.Process } {
+    let me = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return .Loose }
+    if me == PROGRAM { return .Package }
+    let .Some(folder) = std.sys.Env.var_non_empty("APPDIR") else { return .Loose }
+    let .Some(path) = std.sys.Env.var_non_empty("APPIMAGE") else { return .Loose }
+    if me.starts_with("$folder/") { .AppImage(path) } else { .Loose }
+}
+
+/// Where the models are, and what else comes with Ghost.
+pub fn share(s: Seat) -> str needs { std.sys.Env } {
+    let root = if s is .AppImage(_) { std.sys.Env.var("APPDIR") ?? "/" } else { "/" }
+    std.path.join(root, "usr/share/ghost")
+}
+
+/// The version of this Ghost. One from the source has none.
+pub fn version(s: Seat) -> Option<update.Version> needs { std.sys.Env, std.sys.Fs } {
+    if s is .Loose { return .None }
+    let text = std.sys.Fs.read_text(std.path.join(share(s), "version")) catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
+    update.Version.parse(text)
+}
+
+/// Why there is no new version now, in words for whoever asked.
+@derive(Eq, Show)
+pub struct Stuck { pub why: str }
+
+priv fn stuck(e: std.sys.IoError) -> Stuck { Stuck { why: "${e.path}: ${e.kind}" } }
+
+/// Fetches a file over https with curl, or with wget where there is no curl.
+priv fn fetch(url: str, to: str, seconds: u64) needs { std.sys.Process } fails { Stuck } {
+    let tries: Vec<(str, Vec<str>)> = [
+        ("curl", ["--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--silent", "--show-error", "--max-time", "$seconds",
+            "--output", to.clone(), url.clone()]),
+        ("wget", ["--no-verbose", "--https-only", "--tries=2", "--timeout=30", "--output-document", to.clone(), url.clone()]),
+    ]
+    for (program, args) in tries {
+        let c = std.sys.command(program)
+        c.args = args.clone()
+        c.timeout_ns = (seconds + 5) * 1_000_000_000
+        let done = std.sys.Process.run_status(c) catch {
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            std.sys.IoError { kind: .TimedOut, .. } => fail Stuck { why: "GitHub didn't answer in time" },
+            e => fail stuck(e),
+        }
+        if done.status == .Code(0) { return }
+        fail Stuck { why: "$program: ${done.stderr.trim()}" }
+    }
+    fail Stuck { why: "getting it needs curl or wget, and neither is there" }
+}
+
+/// A folder for what we fetch, which only this user can look into.
+priv fn workshop() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stuck } {
+    let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".cache")
+    let place = std.path.join(cache, "ghost/update")
+    std.sys.Fs.make_dir_all(std.path.join(cache, "ghost")) catch { e => fail stuck(e) }
+    clear(place)
+    std.sys.Fs.create_dir_mode(place, 0o700) catch { e => fail stuck(e) }
+    place
+}
+
+/// Removes a file or a folder, if it is there.
+priv fn clear(place: str) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.remove_tree(place) catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("can't remove $path: $kind") }
+}
+
+priv fn kind(s: Seat) -> str { if s is .Package { "linux-x86_64-deb" } else { "linux-x86_64-appimage" } }
+
+/// What is newer than this Ghost, if anything is.
+pub fn look(s: Seat, mine: update.Version) -> Option<update.Offer> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
+    let place = workshop()?
+    defer clear(place)
+    let list = std.path.join(place, "latest.json")
+    fetch(LIST, list, 30)?
+    let text = std.sys.Fs.read_text(list) catch {
+        std.Malformed { .. } => fail Stuck { why: "the list of versions isn't text" },
+        e => fail stuck(e),
+    }
+    update.offer(text, kind(s), mine, FROM) catch { bad => fail Stuck { why: bad.what.clone() } }
+}
+
+/// Fails unless `file` was signed with the key that came with this Ghost, as the version it should be. Reads it piece by
+/// piece, so it never is in memory as a whole.
+priv fn check(s: Seat, file: str, signature: str, want: Option<update.Version>, mine: update.Version) needs { std.sys.Env, std.sys.Fs } fails { Stuck } {
+    let (key, hash) = try {
+        let key = std.text.from_utf8_lossy(std.sys.Fs.read(std.path.join(share(s), "release.pub"))?.view_of())
+        let from = std.sys.Fs.open(file, .Read)?
+        defer std.sys.Fs.close_quiet(move from)
+        let h = std.crypto.Blake2b.new()
+        loop {
+            let piece = std.bytes.Bytes.new()
+            if std.sys.Fs.read_some(from, mut piece)? == 0 { break }
+            h.update(piece.view_of())
+        }
+        (key, h.finish())
+    } catch { e => fail stuck(e) }
+    let signed = try { update.Key.parse(key)?.check(signature, hash)? } catch { doubt => fail Stuck { why: "Not safe to install: ${doubt.what}" } }
+    if !signed.file.starts_with(NAME) || (want is .Some(v) && v != signed.version) || !signed.version.newer_than(mine) {
+        fail Stuck { why: "Not safe to install: it is ${signed.file}, version ${signed.version.name()}" }
+    }
+}
+
+/// Gets the new version and puts it in place of this one. The one that runs goes on until it is started again.
+pub fn take(s: Seat, offer: update.Offer, mine: update.Version) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
+    if s is .AppImage(path) {
+        // Next to the old one, so that one move swaps them. Nobody ever sees half a file.
+        let new = "$path.new"
+        defer clear(new)
+        fetch(offer.url, new, 1800)?
+        check(s, new, offer.signature, .Some(offer.version), mine)?
+        run_or_fail("chmod", ["755", new.clone()])?
+        // One that doesn't run here, on an old system for example, must not take the place of one that does.
+        run_or_fail(new, ["version"])?
+        std.sys.Fs.rename(new, path) catch { e => fail stuck(e) }
+        return
+    }
+    let place = workshop()?
+    defer clear(place)
+    let (file, signature) = (std.path.join(place, "$NAME.deb"), std.path.join(place, "$NAME.deb.minisig"))
+    fetch(offer.url, file, 1800)?
+    check(s, file, offer.signature, .Some(offer.version), mine)?
+    std.sys.write_text(signature, offer.signature) catch { e => fail stuck(e) }
+    // The desktop asks for the password. As root it is Ghost again, which believes nobody and checks for itself.
+    run_or_fail("pkexec", [PROGRAM, "install", file.clone(), signature.clone()])?
+}
+
+priv fn run_or_fail(program: str, args: Vec<str>) needs { std.sys.Process } fails { Stuck } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    let done = std.sys.Process.run_status(c) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Stuck { why: "$program isn't there" },
+        e => fail stuck(e),
+    }
+    match done.status {
+        .Code(0) => {},
+        // What pkexec says when the window for the password was closed.
+        .Code(126) if program == "pkexec" => fail Stuck { why: "" },
+        _ => fail Stuck { why: "$program: ${done.stderr.trim()}" },
+    }
+}
+
+priv const AS_ROOT: str = "/var/cache/ghost-update"
+
+/// `ghost install`, as root. Whoever calls it could swap the file at any moment, so it checks a copy nobody else can reach.
+pub fn install(file: str, signature: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
+    let .Some(mine) = version(.Package) else { fail Stuck { why: "this Ghost didn't come as a package" } }
+    clear(AS_ROOT)
+    std.sys.Fs.create_dir_mode(AS_ROOT, 0o700) catch { e => fail stuck(e) }
+    defer clear(AS_ROOT)
+    let copy = std.path.join(AS_ROOT, "$NAME.deb")
+    let text = try {
+        std.sys.Fs.copy_file(file, copy)?
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(signature, 4096)?
+        std.text.from_utf8_lossy(bytes.view_of())
+    } catch { e => fail stuck(e) }
+    check(.Package, copy, text, .None, mine)?
+    let c = std.sys.command("apt-get")
+    // It waits for another installation that is going on, and leaves settings as they are.
+    c.args = ["install", "--yes", "--quiet", "-o", "DPkg::Lock::Timeout=120", "-o", "Dpkg::Options::=--force-confold", copy.clone()]
+    c.env = .Some(["PATH=/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND=noninteractive", "LC_ALL=C.UTF-8"])
+    let done = std.sys.Process.run_status(c) catch { e => fail stuck(e) }
+    if done.status != .Code(0) { fail Stuck { why: "apt-get: ${done.stderr.trim()}" } }
+}
+
+/// When to look again, kept in a file so that starting the computer every morning doesn't ask every morning.
+priv fn diary() -> str needs { std.sys.Env } { std.path.join(state(), "look-again-at") }
+
+priv fn state() -> str needs { std.sys.Env } {
+    std.path.join(std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".local/state"), "ghost")
+}
+
+priv fn due() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let text = std.sys.Fs.read_text(diary()) catch { std.sys.IoError { .. } | std.Malformed { .. } => return true }
+    let at = std.text.parse_u64(text.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => return true }
+    // Further away than we ever write: the clock was wrong back then.
+    now() >= at.to_i64() || at.to_i64() > now() + 2 * LATER
+}
+
+priv fn look_again_in(seconds: i64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    try {
+        std.sys.Fs.make_dir_all(state())?
+        std.sys.write_text(diary(), "${now() + seconds}\n")?
+    } catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("can't write $path: $kind") }
+}
+
+/// Whether Ghost may look on its own. Whoever turned that off in the Rust version still has it off.
+priv fn may_look() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let before = std.sys.Fs.read_text(std.path.join(state(), "update-check")) catch { std.sys.IoError { .. } | std.Malformed { .. } => return taste().updates }
+    taste().updates && before.trim() != "off"
+}
+
+priv const NOTES: str = "org.freedesktop.Notifications"
+priv const NOTES_PATH: str = "/org/freedesktop/Notifications"
+priv const OURS: str = "/dev/heka/Ghost"
+
+/// Shows a notification, with buttons if there are any, and gives its number.
+priv fn notify(mut b: dbus.Bus, title: str, text: str, buttons: Vec<(str, str)>) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let actions: Vec<dbus.Value> = []
+    for (id, label) in buttons {
+        actions.push(dbus.text(id))
+        actions.push(dbus.text(label))
+    }
+    let got = b.call(dbus.Call { to: NOTES, path: NOTES_PATH, interface: NOTES, member: "Notify", body: [dbus.text("Ghost"), .U32(0), dbus.text(NAME),
+        dbus.text(title), dbus.text(text), .Array(dbus.List { of: "s", items: move actions }), dbus.options([("desktop-entry", dbus.text(NAME))]), .I32(0)] })?
+    if got.len() == 1 && got[0] is .U32(id) { id } else { fail .Broken("no number for a notification") }
+}
+
+@derive(Eq, Show)
+priv enum Heard {
+    Pressed { button: str }
+    Closed
+    /// `ghost update` in a terminal put a new version in place.
+    Renewed
+    Nothing
+}
+
+/// The next thing that is said about notification `id`, or to Ghost itself.
+priv fn hear(mut b: dbus.Bus, id: u32, timeout_ns: u64) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let until = std.sys.Clock.now() + timeout_ns
+    loop {
+        let left = until - std.num.min(until, std.sys.Clock.now())
+        let .Some(m) = b.next(left)? else { return .Nothing }
+        if m.kind == .Call {
+            if m.path == OURS && m.member == "Renewed" {
+                b.answer(m, [])?
+                return .Renewed
+            }
+            b.refuse(m, "org.freedesktop.DBus.Error.UnknownMethod", "Ghost only knows Renewed")?
+        }
+        if m.kind != .Signal || m.interface != NOTES || m.body.len() != 2 || m.body[0] != .U32(id) { continue }
+        if m.member == "NotificationClosed" { return .Closed }
+        if m.member == "ActionInvoked" && m.body[1] is .Str(button) { return .Pressed(button.clone()) }
+    }
+}
+
+/// The name on the bus under which the Ghost that runs can be told about a new version.
+priv fn ear_of(app: str) -> str { "dev.heka.Ghost.${app.replace("-", "_").replace(".", "_")}.New" }
+
+/// Looks for new versions for as long as Ghost runs, and asks. Comes back when a new version is in place.
+pub fn stay_new(app: str, s: Seat, w: Wires)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    let .Some(mine) = version(s) else { return }
+    let renewed = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        let _ = b.call(dbus.Call { to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
+            member: "RequestName", body: [dbus.text(ear_of(app)), .U32(4)] })?
+        b.listen("type='signal',interface='$NOTES',path='$NOTES_PATH'")?
+        // Not in the way of everything else that starts now.
+        let wait: i64 = 20
+        loop {
+            if hear(mut b, 0, wait.to_u64() * 1_000_000_000)? == .Renewed { break }
+            wait = 60 * MINUTE
+            if !due() || !may_look() { continue }
+            if offer_new(mut b, s, mine)? { break }
+        }
+    }
+    match renewed {
+        .Ok(_) => w.renew(),
+        .Err(e) => std.sys.Stdio.eprintln("not looking for new versions: $e"),
+    }
+}
+
+/// Looks once, and if there is something new, asks. True when it is in place.
+priv fn offer_new(mut b: dbus.Bus, s: Seat, mine: update.Version) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { dbus.Error } {
+    let found = look(s, mine) catch { Stuck { why } => {
+        std.sys.Stdio.eprintln("can't look for a new version: $why")
+        look_again_in(60 * MINUTE)
+        return false
+    } }
+    let .Some(offer) = found else {
+        look_again_in(DAY)
+        return false
+    }
+    let name = offer.version.name()
+    std.sys.Stdio.eprintln("version $name is there")
+    // If nobody answers, not even to say no, it isn't forgotten either.
+    look_again_in(DAY)
+    // GNOME hides the buttons until the mouse is there. `default` is a click on the notification itself.
+    let id = notify(mut b, "Ghost $name is here", "Click to update. It takes a few seconds, and you keep everything.",
+        [("default", "Update"), ("update", "Update"), ("later", "Later")])?
+    match hear(mut b, id, DAY.to_u64() * 1_000_000_000)? {
+        .Pressed(button) if button != "later" => {},
+        .Renewed => return true,
+        .Pressed(_) | .Closed => {
+            look_again_in(LATER)
+            return false
+        },
+        .Nothing => return false,
+    }
+    let taken = try take(s, offer, mine)
+    let .Err(Stuck { why }) = taken else { return true }
+    if why.is_empty() { return false }
+    std.sys.Stdio.eprintln("no update: $why")
+    let _ = notify(mut b, "Ghost couldn't update", "It goes on as it is. $why", [])?
+    false
+}
+
+/// `ghost update`: the same, for a terminal. Whoever types it doesn't have to be asked.
+pub fn update_now(app: str) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Stuck } {
+    let s = seat()
+    let .Some(mine) = version(s) else {
+        std.sys.Stdio.eprintln("This Ghost was built from the source, so it doesn't update itself.")
+        return 1
+    }
+    let .Some(offer) = look(s, mine)? else {
+        std.sys.Stdio.eprintln("You have the newest Ghost, ${mine.name()}.")
+        return 0
+    }
+    std.sys.Stdio.eprintln("Getting Ghost ${offer.version.name()} ...")
+    take(s, offer, mine)?
+    std.sys.Stdio.eprintln("Ghost ${offer.version.name()} is in place.")
+    let told = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        let _ = b.call(dbus.Call { to: ear_of(app), path: OURS, interface: "dev.heka.Ghost", member: "Renewed" })?
+    }
+    // It doesn't have to be running.
+    if told.is_err() { std.sys.Stdio.eprintln("It starts the next time you start Ghost.") }
+    0
+}

@@ -2,8 +2,10 @@
 namespace linux
 
 pub struct Wires {
-    /// From the key: down and up.
-    presses: std.sync.Channel<ghost.Press>
+    /// From the key: down and up. Nothing means: look at `renewed`.
+    presses: std.sync.Channel<Option<ghost.Press>>
+    /// A new version is in place. After this dictation Ghost starts again as that one.
+    renewed: std.sync.Shared<std.sync.Atomic<bool>>
     finger: std.sync.Shared<std.sync.Mutex<ghost.Finger>>
     /// To Escape, and whether it was pressed.
     wanted: std.sync.Channel<Wish>
@@ -19,6 +21,8 @@ pub struct Wires {
     /// To the clipboard, and whether it worked.
     copies: std.sync.Channel<ghost.Words>
     copied: std.sync.Channel<bool>
+    /// The clipboard is ours. If we go, what is on it goes too.
+    holding: std.sync.Shared<std.sync.Atomic<bool>>
     /// To the history.
     kept: std.sync.Channel<Kept>
     /// Other sound: true for quiet, false for as it was.
@@ -28,11 +32,25 @@ pub struct Wires {
 }
 
 pub fn Wires.new() -> Wires {
-    Wires { presses: std.sync.Channel.unbounded(), finger: std.sync.Shared.new_mutex<ghost.Finger>(ghost.Finger.new()),
+    Wires { presses: std.sync.Channel.unbounded(), renewed: std.sync.Shared.new_atomic<bool>(false), finger: std.sync.Shared.new_mutex<ghost.Finger>(ghost.Finger.new()),
         wanted: std.sync.Channel.unbounded(), escaped: std.sync.Shared.new_atomic<bool>(false), orders: std.sync.Channel.unbounded(),
         says: std.sync.Channel.unbounded(), loud: std.sync.Shared.new_atomic<u32>(0), sounds: std.sync.Channel.unbounded(),
-        words: std.sync.Channel.unbounded(), copies: std.sync.Channel.unbounded(), copied: std.sync.Channel.unbounded(), kept: std.sync.Channel.unbounded(),
+        words: std.sync.Channel.unbounded(), copies: std.sync.Channel.unbounded(), copied: std.sync.Channel.unbounded(), holding: std.sync.Shared.new_atomic<bool>(false), kept: std.sync.Channel.unbounded(),
         quiet: std.sync.Channel.unbounded(), news: std.sync.Channel.unbounded() }
+}
+
+pub fn Wires.renew(w: Wires) {
+    w.renewed.with { r => r.store(true, .Release) }
+    let _ = w.presses.send(.None)
+}
+
+/// A new version waits to be started, and nothing gets lost by that.
+pub fn Wires.is_renewed(w: Wires) -> bool { w.renewed.with { r => r.load(.Acquire) } && !w.holding.with { h => h.load(.Acquire) } }
+
+pub fn Wires.hold(w: Wires, ours: bool) {
+    w.holding.with { h => h.store(ours, .Release) }
+    // Someone may have waited for this.
+    if !ours { let _ = w.presses.send(.None) }
 }
 
 /// Nothing more will be asked. Each task ends when it has done what it was asked before.
@@ -46,8 +64,9 @@ pub fn Wires.hang_up(w: Wires) {
 }
 
 pub fn Wires.release(move w: Wires) {
-    let Wires { presses, finger, wanted, escaped, orders, says, loud, sounds, words, copies, copied, kept, quiet, news } = move w
+    let Wires { presses, renewed, finger, wanted, escaped, orders, says, loud, sounds, words, copies, copied, holding, kept, quiet, news } = move w
     std.sync.Channel.release(move presses)
+    std.sync.Shared.release_atomic(move renewed)
     std.sync.Shared.release_mutex(move finger)
     std.sync.Channel.release(move wanted)
     std.sync.Shared.release_atomic(move escaped)
@@ -58,6 +77,7 @@ pub fn Wires.release(move w: Wires) {
     std.sync.Channel.release(move words)
     std.sync.Channel.release(move copies)
     std.sync.Channel.release(move copied)
+    std.sync.Shared.release_atomic(move holding)
     std.sync.Channel.release(move kept)
     std.sync.Channel.release(move quiet)
     std.sync.Channel.release(move news)

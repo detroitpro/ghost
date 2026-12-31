@@ -392,6 +392,12 @@ jobs:
           key: speech-${{ hashFiles('blood/apps/read_try/test.sh') }}
       - name: speech to text
         run: blood/apps/read_try/test.sh
+      # Every test from here on tests this one program.
+      - name: Ghost itself
+        working-directory: blood
+        run: |
+          blood build --release linux.main -o "$RUNNER_TEMP/ghost"
+          echo "GHOST=$RUNNER_TEMP/ghost" >> "$GITHUB_ENV"
       - name: a whole dictation
         run: |
           sudo apt-get install -y -qq --no-install-recommends libglib2.0-bin
@@ -400,6 +406,10 @@ jobs:
         run: |
           blood/apps/linux/package.sh 0.0.1 "$RUNNER_TEMP/package"
           blood/apps/linux/package_test.sh "$RUNNER_TEMP"/package/*.deb
+      - name: an update, from a made-up GitHub
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends minisign
+          blood/apps/linux/update_test.sh
 
   # The one check main's ruleset requires, so adding or renaming a job above needs no
   # settings change. Succeeds when `changes` passed and every other job either passed or

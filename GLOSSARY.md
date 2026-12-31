@@ -14,4 +14,3 @@
 | **Snippet** | Say something short, get a longer text |
 | **Fillers** | "Um", "uh" and stutters. Left out, unless someone wants them |
 | **History** | Past dictations, as text, for as many days as someone wants |
-| **Tidy** | An AI service cleans up the text, if someone turns it on. The Rust version had it, this one doesn't yet |

@@ -43,7 +43,7 @@ steps:
      Release.
 
 3. **Verify the published release.** Confirm the assets and `latest.json` exist on GitHub
-   Releases, and run `ghost update` on a machine with the previous release.
+   Releases, and run `blood-ghost update` on a machine with the previous release.
 
 `docs/whats-new.md` comes before the list of changes in the release notes, and installed Ghosts show it. Delete the
 file once everybody has read it.
@@ -91,4 +91,4 @@ To change the key:
 
 A Ghost built from a checkout never replaces itself.
 
-`ghost version` prints the version, or "built from the source".
+`blood-ghost version` prints the version, or "built from the source".

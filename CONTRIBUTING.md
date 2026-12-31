@@ -5,10 +5,10 @@
 Open an [issue](https://github.com/detroitpro/ghost/issues) and say what you did, what you expected and what happened. It helps to know:
 
 - the distribution, the desktop and its version, and Wayland or X11
-- `ghost version`
+- `blood-ghost version`
 - the log: start Ghost in a terminal, or `journalctl --user -e | grep -i ghost`. It never has your words in it, but read it before you
   post it
-- `ghost history` finds the words? Then they were heard and couldn't be written
+- `blood-ghost history` finds the words? Then they were heard and couldn't be written
 
 Ghost never reports anything by itself.
 

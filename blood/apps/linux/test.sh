@@ -12,16 +12,9 @@ if [[ -z ${WORK:-} ]]; then
   if [[ -n ${GHOST:-} ]]; then cp "$GHOST" "$WORK/ghost"
   else (cd "$here/../.." && blood build --release linux.main -o "$WORK/ghost"); fi
   mkdir -m 700 "$WORK/run" "$WORK/home"
-  # What the Rust version leaves behind. Its dictionary, snippets and history have to come along.
-  old=$WORK/home/.local/share/ghost
-  mkdir -p "$old"
-  echo '{ "on": true, "tidy_level": null, "history_retention": "days30", "dictionary": [{ "term": "DINO", "sounds_like": ["dinosaurs"] }],
-    "snippets": [{ "id": "a", "trigger": "can fly", "expansion": "can dance", "enabled": true }] }' >"$old/dictation.json"
-  said() { # DAYS_AGO TEXT
-    printf '{"id":"x","created_at":"%s","app_id":null,"style_bucket":"code","raw_text":"r","text":"%s","tidy_level":0}' \
-      "$(date -u -d "$1 days ago" +%Y-%m-%dT%H:%M:%S.123456789Z)" "$2"
-  }
-  echo "[$(said 2 'said to the old one'),$(said 40 'said long ago')]" >"$old/dictation-history.json"
+  mkdir -p "$WORK/home/.config/ghost"
+  echo '{ "dictionary": [{ "term": "DINO", "sounds_like": ["dinosaurs"] }], "snippets": [{ "say": "can fly", "write": "can dance" }] }' \
+    >"$WORK/home/.config/ghost/taste.json"
   # A home of its own, or the keyring that Ghost asks for would open the real one's files.
   # And no screen: the bubble and the clipboard would be the real ones.
   unset DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME PULSE_SERVER PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
@@ -64,7 +57,7 @@ portal Press dictate false >/dev/null
 heard Written
 typed=$(portal Typed)
 awk '/VmHWM/ { printf "     %d MB of memory at most\n", $2 / 1024 }' "/proc/$ghost/status"
-# "dinosaurs" and "can fly" are in the dictionary and the snippets of the old version.
+# "dinosaurs" and "can fly" are in the dictionary and the snippets made above.
 want="Many people don't think about them as DINO because they have feathers and can dance."
 if [[ $typed == *"$want"* ]]; then echo "ok   $typed"; else echo "FAIL $typed"; exit 1; fi
 kept=""
@@ -73,11 +66,6 @@ folder=$HOME/.local/share/ghost/history
 if [[ $kept == *"$want"* && -z $("$work/ghost" history elephant 2>/dev/null) && $(stat -c %a "$folder") == 700 ]]; then
   echo "ok   it is in the history, for this user alone, and nothing else is"
 else echo "FAIL the history: $kept"; exit 1; fi
-before=$("$work/ghost" history old one 2>/dev/null)
-if [[ $before == "$(date -d '2 days ago' +%Y-%m-%d)"*"said to the old one"* && -z $("$work/ghost" history long ago 2>/dev/null) &&
-  ! -e $HOME/.local/share/ghost/dictation-history.json && $(stat -c %a "$HOME/.config/ghost/taste.json") == 600 ]]; then
-  echo "ok   so is what was said to the Rust version, except what is too old"
-else echo "FAIL what the Rust version left: $before"; ls -l "$HOME/.config/ghost"; cat "$work/ghost.log"; exit 1; fi
 "$work/ghost" history --clear 2>/dev/null
 if grep -rq dance "$folder"; then echo "FAIL a trace is left"; exit 1; fi
 echo "ok   and gone without a trace when told to forget"

@@ -40,7 +40,7 @@ pub fn Lines.open(app: str) -> Lines needs { std.sys.Env, std.sys.Unix, std.sys.
 
 /// Takes a name on the bus that only one program can have. Two Ghosts would both write every dictation.
 priv fn only_one(mut session: dbus.Bus, app: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
-    let name = "dev.heka.Ghost.${app.replace("-", "_").replace(".", "_")}"
+    let name = "app.heyghost.Ghost.${app.replace("-", "_").replace(".", "_")}"
     // 4: don't queue for it. The answer is 1 when it is ours now, and 4 when it was already.
     let got = session.call(dbus.Call { to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
         member: "RequestName", body: [dbus.text(name), .U32(4)] }) catch { e => fail refusal(e) }

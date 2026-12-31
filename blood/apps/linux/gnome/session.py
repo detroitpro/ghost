@@ -172,7 +172,7 @@ press("cancel", True)
 press("dictate", False)
 until(ended, 3)
 
-subprocess.run(["gnome-extensions", "disable", "ghost-desktop@heka.dev"], check=True)
+subprocess.run(["gnome-extensions", "disable", "ghost@heyghost.app"], check=True)
 for n in (1, 2):
     focus("text", helped=False)
     end, took = dictate()

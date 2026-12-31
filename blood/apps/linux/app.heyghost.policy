@@ -5,8 +5,8 @@
 <policyconfig>
   <vendor>Ghost</vendor>
   <vendor_url>https://github.com/detroitpro/ghost</vendor_url>
-  <icon_name>heka-ghost-desktop</icon_name>
-  <action id="dev.heka.ghost.install">
+  <icon_name>blood-ghost</icon_name>
+  <action id="app.heyghost.install">
     <description>Install a new version of Ghost</description>
     <message>Ghost needs your password to install its new version</message>
     <defaults>

@@ -31,7 +31,7 @@ priv fn look() needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std
         let says = match portal(mut b, name)? { .Some(v) => "yes, version $v", .None => "no" }
         std.sys.Stdio.write_out("$what: $says\n")?
     }
-    for (what, name) in [("GNOME helper", "dev.heka.Ghost.Desktop"), ("GNOME Shell", "org.gnome.Shell"),
+    for (what, name) in [("GNOME helper", "app.heyghost.Helper"), ("GNOME Shell", "org.gnome.Shell"),
         ("accessibility", "org.a11y.Bus"), ("keyring", "org.freedesktop.secrets"), ("tray", "org.kde.StatusNotifierWatcher")] {
         std.sys.Stdio.write_out("$what: ${if there(mut b, name)? { "yes" } else { "no" }}\n")?
     }

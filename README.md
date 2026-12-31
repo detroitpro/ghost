@@ -26,7 +26,7 @@ From the [latest release](https://github.com/detroitpro/ghost/releases/latest). 
 It needs an x86-64 computer, glibc 2.38 or newer, and a desktop that gives programs shortcuts: GNOME 48 or newer, or KDE
 Plasma. **Ubuntu 24.04 comes with GNOME 46, which can't do that.** So far only GNOME is really tried. The first time, the desktop asks for the key (F9, or another) and whether Ghost may type for you.
 
-On GNOME, Ghost writes faster and in more apps with its helper: `gnome-extensions enable ghost-desktop@heka.dev`, then
+On GNOME, Ghost writes faster and in more apps with its helper: `gnome-extensions enable ghost@heyghost.app`, then
 log out and in.
 
 Ghost looks for a new version once a day and asks before it takes one.
@@ -56,9 +56,8 @@ The last version that had them is [2026.12.12](https://github.com/detroitpro/gho
 | the desktop's keyring | the permission to type |
 
 **To remove Ghost:** `sudo apt remove blood-ghost`, or delete the AppImage,
-`~/.config/autostart/heka-ghost-desktop.desktop`, `~/.local/share/applications/heka-ghost-desktop*.desktop` and
-`~/.local/share/gnome-shell/extensions/ghost-desktop@heka.dev`. What it kept stays until you delete that too. If you had the Rust
-version, `~/.cache/ghost/models` still has its speech model, 2.4 GB that nothing needs any more.
+`~/.config/autostart/blood-ghost.desktop`, `~/.local/share/applications/blood-ghost*.desktop` and
+`~/.local/share/gnome-shell/extensions/ghost@heyghost.app`. What it kept stays until you delete that too.
 
 ## Work on it
 

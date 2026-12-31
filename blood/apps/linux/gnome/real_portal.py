@@ -97,7 +97,7 @@ gone = until(lambda: said()[-1] == "Cancelled", 2)
 hold(F7, False)
 check("a real Escape drops it", gone and not any(texts().values()), said())
 
-subprocess.run(["gnome-extensions", "disable", "ghost-desktop@heka.dev"], check=True)
+subprocess.run(["gnome-extensions", "disable", "ghost@heyghost.app"], check=True)
 focus("text", helped=False)
 dictate()
 check(

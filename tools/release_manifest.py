@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""The update manifest a release carries, `latest.json` (ADR 0066, docs/releasing.md).
+"""The update manifest a release carries, `latest.json` (docs/releasing.md).
 
   tools/release_manifest.py <bundle dir> <version> <base url> <notes file>
 
 reads what release.yml left in <bundle dir> (the .AppImage and the .deb, each with its
-`.sig` beside it), and prints the list that installed Ghosts read, the Rust ones too:
+`.sig` beside it), and prints the list that installed Ghosts read:
 the version, the release notes as plain text, the time, and per platform the file's URL
-(<base url>/<file name>) and its signature. The AppImage is also the platform's plain
-entry (`linux-x86_64`), which the updater falls back to when it cannot tell how it was
-installed. Nothing here signs anything or reads a key.
+(<base url>/<file name>) and its signature. Nothing here signs anything or reads a key.
 Standard library only.
 """
 
@@ -19,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 
-# The entries the updater looks up: `{os}-{arch}-{bundle_type}`, then `{os}-{arch}`.
+# The entries an installed Ghost looks up (blood/apps/linux/src/renew.blood).
 KINDS = (("linux-x86_64-appimage", ".AppImage"), ("linux-x86_64-deb", ".deb"))
 NOTES_LIMIT = 4000
 
@@ -29,7 +27,7 @@ class ManifestError(Exception):
 
 
 def plain_notes(text: str) -> str:
-    """The release notes as plain text, bounded: what Settings shows under "What's new"."""
+    """The release notes as plain text, bounded: without what only GitHub shows."""
     lines = [line.rstrip() for line in text.replace("\r\n", "\n").split("\n")]
     out = "\n".join(lines).strip()
     if len(out) > NOTES_LIMIT:
@@ -58,7 +56,6 @@ def manifest(folder: Path, version: str, base_url: str, notes: str, now: dt.date
         if not signature:
             raise ManifestError(f"{path.name}.sig is empty")
         platforms[kind] = {"signature": signature, "url": f"{base_url.rstrip('/')}/{path.name}"}
-    platforms["linux-x86_64"] = dict(platforms["linux-x86_64-appimage"])
     return {
         "version": version,
         "notes": plain_notes(notes),

@@ -45,7 +45,7 @@ gh release download -R detroitpro/ghost -p '*.deb' || curl -fsSL "$(curl -fsSL h
 
 ## 5. On GNOME: the helper
 
-It lets Ghost write in more apps. `gnome-extensions enable ghost-desktop@heka.dev`. If GNOME doesn't know it yet, they have to log out
+It lets Ghost write in more apps. `gnome-extensions enable ghost@heyghost.app`. If GNOME doesn't know it yet, they have to log out
 and in first. A GNOME without `gnome-extensions` works without it.
 
 ## 6. Hand over

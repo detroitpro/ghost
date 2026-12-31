@@ -21,7 +21,7 @@ in_use() {
   for path in $(gsettings get "$media" custom-keybindings | grep -oE "/[^']+"); do
     gsettings get "$media.custom-keybinding:$path" binding
   done
-  gsettings get org.gnome.settings-daemon.global-shortcuts.application:/org/gnome/settings-daemon/global-shortcuts/heka-ghost-desktop/ \
+  gsettings get org.gnome.settings-daemon.global-shortcuts.application:/org/gnome/settings-daemon/global-shortcuts/blood-ghost/ \
     shortcuts
 }
 used=$(in_use 2>/dev/null || true)

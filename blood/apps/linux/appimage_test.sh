@@ -13,13 +13,13 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; exit 1; fi; }
 export HOME=/home/someone APPIMAGE_EXTRACT_AND_RUN=1
 mkdir -p "$HOME/Down loads" && cp /ghost "$HOME/Down loads/Ghost.AppImage"
 one=$HOME/Down\ loads/Ghost.AppImage two=$HOME/Ghost.AppImage
-menu=$HOME/.local/share/applications/heka-ghost-desktop.desktop login=$HOME/.config/autostart/heka-ghost-desktop.desktop
+menu=$HOME/.local/share/applications/blood-ghost.desktop login=$HOME/.config/autostart/blood-ghost.desktop
 check "it runs, and knows its version" "[[ \$('$one' version) =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]"
 check "it finds nothing said yet" "'$one' history 2>&1 | grep -q 'Nothing is kept yet'"
 check "looking things up leaves nothing in the menu" "[[ ! -e $menu ]]"
-check "without a desktop it says what is missing" "[[ \$('$one' --hidden 2>&1) == *'no shortcuts for programs'* ]]"
+check "without a desktop it says what is missing" "[[ \$('$one' 2>&1) == *'no shortcuts for programs'* ]]"
 check "it is in the menu, and starts at login" "grep -qxF 'Exec=\"$one\"' $menu && grep -qxF 'Exec=\"$one\"' $login"
-check "GNOME's helper is there" "[[ -s $HOME/.local/share/gnome-shell/extensions/ghost-desktop@heka.dev/extension.js ]]"
+check "GNOME's helper is there" "[[ -s $HOME/.local/share/gnome-shell/extensions/ghost@heyghost.app/extension.js ]]"
 mv "$one" "$two" && "$two" >/dev/null 2>&1 || true
 check "both follow when the file moves" "grep -qxF 'Exec=\"$two\"' $menu && grep -qxF 'Exec=\"$two\"' $login"
 rm "$login" && "$two" >/dev/null 2>&1 || true

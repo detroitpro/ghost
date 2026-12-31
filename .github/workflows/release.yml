@@ -66,11 +66,6 @@ jobs:
           else
             printf 'A dry run of the release workflow (run %s, %s); not a release.\n' "$GITHUB_RUN_ID" "${GITHUB_SHA:0:7}" > "$RUNNER_TEMP/notes.md"
           fi
-          # What people should know comes before the list of changes, for as long as there is such a file.
-          if [[ -s docs/whats-new.md ]]; then
-            { cat docs/whats-new.md; echo; cat "$RUNNER_TEMP/notes.md"; } > "$RUNNER_TEMP/both.md"
-            mv "$RUNNER_TEMP/both.md" "$RUNNER_TEMP/notes.md"
-          fi
           cat "$RUNNER_TEMP/notes.md"
       - name: the update manifest
         run: |

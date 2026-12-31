@@ -4,11 +4,8 @@ namespace linux
 
 priv const LIST: str = "https://github.com/detroitpro/ghost/releases/latest/download/latest.json"
 priv const FROM: str = "https://github.com/detroitpro/ghost/releases/download/"
-/// The name the desktop knows Ghost by: that of its .desktop file. The Rust version had it too. It stays, because the key and the
-/// permission to type belong to it, and the desktop would ask for both again.
-priv const ID: str = "heka-ghost-desktop"
-/// What the program, the package and the files of a release are called.
-priv const PACKAGE: str = "blood-ghost"
+/// What the program, the package, the files of a release and the .desktop file are called.
+priv const NAME: str = "blood-ghost"
 priv const PROGRAM: str = "/usr/bin/blood-ghost"
 
 priv const MINUTE: i64 = 60
@@ -124,7 +121,7 @@ priv fn check(s: Seat, file: str, signature: str, want: Option<update.Version>, 
         (key, h.finish())
     } catch { e => fail stuck(e) }
     let signed = try { update.Key.parse(key)?.check(signature, hash)? } catch { doubt => fail Stuck { why: "Not safe to install: ${doubt.what}" } }
-    if !signed.file.starts_with("${PACKAGE}_") || (want is .Some(v) && v != signed.version) || !signed.version.newer_than(mine) {
+    if !signed.file.starts_with("${NAME}_") || (want is .Some(v) && v != signed.version) || !signed.version.newer_than(mine) {
         fail Stuck { why: "Not safe to install: it is ${signed.file}, version ${signed.version.name()}" }
     }
 }
@@ -145,7 +142,7 @@ pub fn take(s: Seat, offer: update.Offer, mine: update.Version) needs { std.sys.
     }
     let place = workshop()?
     defer clear(place)
-    let (file, signature) = (std.path.join(place, "$PACKAGE.deb"), std.path.join(place, "$PACKAGE.deb.minisig"))
+    let (file, signature) = (std.path.join(place, "$NAME.deb"), std.path.join(place, "$NAME.deb.minisig"))
     fetch(offer.url, file, 1800)?
     check(s, file, offer.signature, .Some(offer.version), mine)?
     std.sys.write_text(signature, offer.signature) catch { e => fail stuck(e) }
@@ -176,7 +173,7 @@ pub fn install(file: str, signature: str) needs { std.sys.Env, std.sys.Fs, std.s
     clear(AS_ROOT)
     std.sys.Fs.create_dir_mode(AS_ROOT, 0o700) catch { e => fail stuck(e) }
     defer clear(AS_ROOT)
-    let copy = std.path.join(AS_ROOT, "$PACKAGE.deb")
+    let copy = std.path.join(AS_ROOT, "$NAME.deb")
     let text = try {
         std.sys.Fs.copy_file(file, copy)?
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(signature, 4096)?
@@ -212,15 +209,9 @@ priv fn look_again_in(seconds: i64) needs { std.sys.Env, std.sys.Fs, std.sys.Clo
     } catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("can't write $path: $kind") }
 }
 
-/// Whether Ghost may look on its own. Whoever turned that off in the Rust version still has it off.
-priv fn may_look() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let before = std.sys.Fs.read_text(std.path.join(state(), "update-check")) catch { std.sys.IoError { .. } | std.Malformed { .. } => return taste().updates }
-    taste().updates && before.trim() != "off"
-}
-
 priv const NOTES: str = "org.freedesktop.Notifications"
 priv const NOTES_PATH: str = "/org/freedesktop/Notifications"
-priv const OURS: str = "/dev/heka/Ghost"
+priv const OURS: str = "/app/heyghost/Ghost"
 
 /// Shows a notification, with buttons if there are any, and gives its number.
 priv fn notify(mut b: dbus.Bus, title: str, text: str, buttons: Vec<(str, str)>) -> u32 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
@@ -229,8 +220,8 @@ priv fn notify(mut b: dbus.Bus, title: str, text: str, buttons: Vec<(str, str)>)
         actions.push(dbus.text(id))
         actions.push(dbus.text(label))
     }
-    let got = b.call(dbus.Call { to: NOTES, path: NOTES_PATH, interface: NOTES, member: "Notify", body: [dbus.text("Ghost"), .U32(0), dbus.text(ID),
-        dbus.text(title), dbus.text(text), .Array(dbus.List { of: "s", items: move actions }), dbus.options([("desktop-entry", dbus.text(ID))]), .I32(0)] })?
+    let got = b.call(dbus.Call { to: NOTES, path: NOTES_PATH, interface: NOTES, member: "Notify", body: [dbus.text("Ghost"), .U32(0), dbus.text(NAME),
+        dbus.text(title), dbus.text(text), .Array(dbus.List { of: "s", items: move actions }), dbus.options([("desktop-entry", dbus.text(NAME))]), .I32(0)] })?
     if got.len() == 1 && got[0] is .U32(id) { id } else { fail .Broken("no number for a notification") }
 }
 
@@ -263,7 +254,7 @@ priv fn hear(mut b: dbus.Bus, id: u32, timeout_ns: u64) -> Heard needs { std.sys
 }
 
 /// The name on the bus under which the Ghost that runs can be told about a new version.
-priv fn ear_of(app: str) -> str { "dev.heka.Ghost.${app.replace("-", "_").replace(".", "_")}.New" }
+priv fn ear_of(app: str) -> str { "app.heyghost.Ghost.${app.replace("-", "_").replace(".", "_")}.New" }
 
 /// Looks for new versions for as long as Ghost runs, and asks. Comes back when a new version is in place.
 pub fn stay_new(app: str, s: Seat, w: Wires)
@@ -280,7 +271,7 @@ pub fn stay_new(app: str, s: Seat, w: Wires)
         loop {
             if hear(mut b, 0, wait.to_u64() * 1_000_000_000)? == .Renewed { break }
             wait = 60 * MINUTE
-            if !due() || !may_look() { continue }
+            if !due() || !taste().updates { continue }
             if offer_new(mut b, s, mine)? { break }
         }
     }
@@ -344,7 +335,7 @@ pub fn update_now(app: str) -> u8
     let told = try {
         let b = dbus.Bus.session()?
         defer dbus.Bus.close(move b)
-        let _ = b.call(dbus.Call { to: ear_of(app), path: OURS, interface: "dev.heka.Ghost", member: "Renewed" })?
+        let _ = b.call(dbus.Call { to: ear_of(app), path: OURS, interface: "app.heyghost.Ghost", member: "Renewed" })?
     }
     // It doesn't have to be running.
     if told.is_err() { std.sys.Stdio.eprintln("It starts the next time you start Ghost.") }

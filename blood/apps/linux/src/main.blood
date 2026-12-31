@@ -18,7 +18,7 @@ pub enum Do {
     }
     /// Get the newest Ghost now. It looks on its own once a day too, unless `"updates": false` is in taste.json.
     Update {
-        @cli.Command(help: "The name the desktop knows the Ghost by that runs", default: "heka-ghost-desktop")
+        @cli.Command(help: "The name the desktop knows the Ghost by that runs", default: "blood-ghost")
         app: str,
     }
     /// Which Ghost this is.
@@ -42,7 +42,7 @@ pub struct Options {
     key: str,
     @cli.Command(help: "The microphone. Empty is the one the desktop uses", default: "")
     microphone: str,
-    @cli.Command(help: "The name the desktop knows this program by: that of its .desktop file", default: "heka-ghost-desktop")
+    @cli.Command(help: "The name the desktop knows this program by: that of its .desktop file", default: "blood-ghost")
     app: str,
     @cli.Command(help: "Say in a bubble when the key works, and which it is")
     hello: bool,
@@ -119,7 +119,6 @@ priv fn run(o: Options, said: Vec<str>) -> u8
     fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
     let s = seat()
     move_in(s)
-    move_over()
     let m = tinyasr.Model.load(std.sys.Fs.read(if o.model.is_empty() { std.path.join(share(s), "en-ru-uk.tzf") } else { o.model })?)?
     let v = tinyasr.Vad.load(std.sys.Fs.read(if o.voice.is_empty() { std.path.join(share(s), "silero_vad.onnx") } else { o.voice })?)?
     let pause: i64 = SECOND

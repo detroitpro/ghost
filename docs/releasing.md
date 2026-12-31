@@ -45,9 +45,6 @@ steps:
 3. **Verify the published release.** Confirm the assets and `latest.json` exist on GitHub
    Releases, and run `blood-ghost update` on a machine with the previous release.
 
-`docs/whats-new.md` comes before the list of changes in the release notes, and installed Ghosts show it. Delete the
-file once everybody has read it.
-
 ### Dry Run
 
 `gh workflow run release.yml --ref <branch>` does all of that without publishing, and keeps the
@@ -73,12 +70,11 @@ pushes after merge.
 
 Installed Ghosts read `https://github.com/detroitpro/ghost/releases/latest/download/latest.json`
 once a day (`"updates": false` in `taste.json` turns that off) and install only what this key
-signed. It is a minisign key without a password, made by the Rust version's tools:
+signed. It is a minisign key without a password, made in November 2026:
 
 - **Private key**: repository secret `TAURI_SIGNING_PRIVATE_KEY` (used only by `release.yml`,
   never printed or committed).
-- **Public key**: `blood/apps/linux/release.pub`, inside every package. The Rust version had the
-  same one, so its installations update to this version.
+- **Public key**: `blood/apps/linux/release.pub`, inside every package.
 
 To change the key:
 

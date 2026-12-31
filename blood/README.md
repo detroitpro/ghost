@@ -45,7 +45,7 @@ blood run mic_try.main -- listen 2      # how fast the microphone starts, and ho
 apps/mic_try/test.sh                    # tries `pulse` on a sound server of its own
 apps/linux/test.sh                      # a whole dictation, with a stand-in for the desktop
 apps/linux/try.sh                       # Ghost in Blood on your own desktop, with a free key, next to an installed Ghost
-apps/linux/package.sh 2027.1.0 /tmp/p    # the Debian package and the AppImage. They take the Rust version's place
+apps/linux/package.sh 2027.1.0 /tmp/p    # the Debian package and the AppImage
 apps/linux/package_test.sh /tmp/p/*.deb # installs and removes it on clean systems, in Docker
 apps/linux/appimage_test.sh /tmp/p/*.AppImage    # starts it on Arch, Fedora and openSUSE, in Docker
 apps/linux/update_test.sh               # updates Ghost from a made-up GitHub. Needs Docker and minisign
@@ -72,9 +72,6 @@ dictation on:
   "history_days": 7
 }
 ```
-
-Someone who had the Rust version finds their dictionary, snippets and history setting there after the first start, and their history
-in `blood-ghost history`.
 
 Dictations are kept for 7 days, as text, never as sound, and never from a password field. `blood-ghost history plan` finds those
 with "plan" in them, `blood-ghost history --clear` forgets all, and `"history_days": 0` keeps none. What is let go leaves no trace
@@ -127,23 +124,4 @@ nothing left to do.
 Still to use: `@budget`, so that a test fails when the sound
 path starts asking for memory; the simulated network for `dbus` and `pulse`; `pkg/ui` for the window.
 
-## Numbers to beat
-
-Where the Blood version stands is in [docs/numbers.md](../docs/numbers.md).
-
-The Rust version on an Intel Core i5-11600K with no graphics card, from
-Ghost's own log of 251 real dictations, December 20 to 31, 2026:
-
-| | Half are faster than | Nine in ten are faster than |
-|---|---|---|
-| Key press to first sound recorded | 0.20 s | 0.31 s |
-| Key release to text, without Tidy | 0.46 s | 1.2 s |
-| Key release to text, with Tidy | 1.5 s | 4.1 s |
-
-| | |
-|---|---|
-| Memory | 2.6 GB for `ghostd`, 0.33 GB for the desktop app |
-| Installed size | 72 MB, and 2.4 GB for the speech model |
-
-Accuracy of the Rust version is still to be measured on a quiet computer. With `tinyasr` and
-its `en-ru-uk` model, 8.4% of the words are wrong on 115 public recordings, against 9.5% with the original library.
+Where it stands in numbers is in [docs/numbers.md](../docs/numbers.md).

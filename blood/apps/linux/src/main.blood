@@ -118,6 +118,7 @@ priv fn run(o: Options, said: Vec<str>) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
     let s = seat()
+    move_in(s)
     let m = tinyasr.Model.load(std.sys.Fs.read(if o.model.is_empty() { std.path.join(share(s), "en-ru-uk.tzf") } else { o.model })?)?
     let v = tinyasr.Vad.load(std.sys.Fs.read(if o.voice.is_empty() { std.path.join(share(s), "silero_vad.onnx") } else { o.voice })?)?
     let pause: i64 = SECOND

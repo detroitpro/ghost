@@ -2,7 +2,7 @@
 # Updates Ghost for real, but from a made-up GitHub and with a key made for this test. Two parts, side by side:
 # - `ghost update` replaces the package on a clean Debian, through the real pkexec.
 # - A Ghost that runs notices a new version, asks, takes it, and starts again as the new one.
-# With GHOST=FILE it tests that program and builds none. Needs minisign and Docker, what ./test.sh needs, and the models
+# With GHOST=FILE it tests that program and builds none. Needs minisign and Docker, what ./test.sh and ./package.sh need, and the models
 # that apps/read_try/test.sh downloads.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,11 +20,8 @@ list() { # VERSION KIND FILE: what GitHub says is the newest
 }
 
 package() { # On a clean Debian, as someone who may become root when the desktop's rule says so.
-  mkdir "$WORK/github"
-  "$here/package.sh" 2026.12.20 "$WORK/old" >/dev/null &
-  "$here/package.sh" 2027.1.0 "$WORK/github" >/dev/null
-  wait $!
-  new=$WORK/github/heka-ghost-desktop_2027.1.0_amd64.deb
+  mkdir "$WORK/github" && cp "$WORK"/new/*.deb "$WORK/github/"
+  new=$(echo "$WORK"/github/*.deb)
   sign "$new" 2027.1.0
   list 2027.1.0 deb "$new"
   docker run --rm -i -v "$WORK:/work:ro" -v "$here/fake_curl.sh:/usr/local/bin/curl:ro" debian:13 bash -s <<'IN' 2>&1 | sed 's/^/[package] /'
@@ -58,29 +55,20 @@ check "nothing is left lying around" "[[ ! -e /var/cache/ghost-update && ! -e /h
 IN
 }
 
-running() { # One file that holds all of Ghost. Here it is a script that starts one from a folder.
-  # shellcheck source=../../tools/own-sound.sh
+running() { # The AppImage, on a desktop of its own.
   work=$WORK/running
+  # shellcheck source=../../tools/own-sound.sh
   . "$here/../../tools/own-sound.sh"
   pids=("${sound_pids[@]}")
   trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true' EXIT
   python3 "$here/gnome/portal.py" alone >"$work/portal.log" &
   pids+=($!)
-  export GITHUB=$work/github APPIMAGE=$work/Ghost.AppImage
+  export GITHUB=$work/github
   mkdir "$GITHUB" "$work/bin" && ln -s "$here/fake_curl.sh" "$work/bin/curl"
-  for version in 2026.12.20 2027.1.0; do
-    app=$work/$version
-    mkdir -p "$app/usr/bin" "$app/usr/share/ghost"
-    ln "$GHOST" "$app/usr/bin/ghost" 2>/dev/null || cp "$GHOST" "$app/usr/bin/ghost"
-    ln -s "$models"/{en-ru-uk.tzf,silero_vad.onnx} "$KEY" "$app/usr/share/ghost/"
-    echo "$version" >"$app/usr/share/ghost/version"
-    printf '#!/bin/sh\necho "%s starts with $*" >>"%s/log"\nAPPDIR="%s" exec "%s/usr/bin/ghost" "$@"\n' \
-      "$version" "$work" "$app" "$app" >"$work/$version.AppImage"
-    chmod 755 "$work/$version.AppImage"
-  done
-  cp "$work/2026.12.20.AppImage" "$APPIMAGE"
-  new=$GITHUB/heka-ghost-desktop_2027.1.0_amd64.AppImage
-  mv "$work/2027.1.0.AppImage" "$new"
+  image=$work/My\ Ghost.AppImage
+  cp "$WORK"/old/*.AppImage "$image"
+  cp "$WORK"/new/*.AppImage "$GITHUB/"
+  new=$(echo "$GITHUB"/*.AppImage)
   sign "$new" 2027.1.0
   list 2027.1.0 appimage "$new"
   portal() {
@@ -93,23 +81,30 @@ running() { # One file that holds all of Ghost. Here it is a script that starts 
   }
   seen() { [[ $(portal Seen) == *"$1"* ]]; }
   waits "the desktop is there" grep -q ready "$work/portal.log"
-  PATH="$work/bin:$PATH" "$APPIMAGE" --app ghost-test 2>>"$work/log" &
+  PATH="$work/bin:$PATH" "$image" --app ghost-test 2>>"$work/log" &
   pids+=($!)
+  ghost=$!
+  is() { # VERSION
+    [[ $(<"$(dirname "$(readlink "/proc/$ghost/exe")")/../share/ghost/version") == "$1" ]]
+  }
   waits "it asks for the key" seen "binds dictate"
+  waits "it is the old one" is 2026.12.20
+  waits "it is in the menu, and starts at login" grep -qxF "Exec=\"$image\"" "$HOME/.local/share/applications/heka-ghost-desktop.desktop" \
+    "$HOME/.config/autostart/heka-ghost-desktop.desktop"
   waits "it notices a new version and says so" seen "Ghost 2027.1.0 is here"
   portal Press dictate true >/dev/null
   waits "someone dictates meanwhile" grep -q Listening "$work/log"
   portal Click update >/dev/null
-  waits "the new version is in its place" cmp "$APPIMAGE" "$new"
+  waits "the new version is in its place" cmp "$image" "$new"
   sleep 1
-  if grep -q "2027.1.0 starts with --app" "$work/log"; then echo "FAIL it started again in the middle of a dictation"; exit 1; fi
+  if ! is 2026.12.20; then echo "FAIL it started again in the middle of a dictation"; exit 1; fi
   echo "ok   it doesn't start again in the middle of a dictation"
   portal Press dictate false >/dev/null
-  waits "it does when that is over, the way it was started" grep -q "2027.1.0 starts with --app ghost-test --hello" "$work/log"
+  waits "it does when that is over" is 2027.1.0
+  same() { [[ $(tr '\0' ' ' <"/proc/$ghost/cmdline") == *" --app ghost-test --hello " ]]; }
+  waits "the way it was started" same
   binds() { [[ $(portal Seen | grep -o "binds dictate" | wc -l) == 2 ]]; }
   waits "and it is ready for the key again" binds
-  [[ $(pgrep -cf "$work/.*/usr/bin/ghost") == 1 ]] || { echo "FAIL there are two of them now"; exit 1; }
-  echo "ok   as the only one"
   # The same day it doesn't look again, however often it starts.
   [[ $(<"$HOME/.local/state/ghost/look-again-at") -gt $(date +%s) ]] || { echo "FAIL it looks again at once"; exit 1; }
 }
@@ -127,6 +122,9 @@ kind=()
 [[ $(minisign -v) != "minisign 2"* ]] || kind=(-E)
 minisign -G "${kind[@]}" -W -f -p "$WORK/release.pub" -s "$WORK/key" >/dev/null
 export GHOST KEY=$WORK/release.pub
+"$here/package.sh" 2026.12.20 "$WORK/old" >/dev/null &
+"$here/package.sh" 2027.1.0 "$WORK/new" >/dev/null
+wait $!
 package &
 package=$!
 mkdir -m 700 "$WORK/running" "$WORK/running/run" "$WORK/running/home"

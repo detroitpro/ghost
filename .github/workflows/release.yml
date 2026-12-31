@@ -2,20 +2,17 @@ name: release
 on:
   push:
     tags: ["v*"]
-  # A dry run from any branch: the same bundle, signed and checked, kept as the run's
+  # A dry run from any branch: the same files, signed and checked, kept as the run's
   # artifact and published nowhere (docs/releasing.md).
   workflow_dispatch:
 
-# The bundle: one .deb and one AppImage carrying the desktop app and ghostd,
-# built the way CI builds them, each signed for the app's updater, the .deb
-# installed into clean Ubuntu 24.04, Ubuntu 26.04, and Debian 13, the AppImage run in clean
-# Arch and Fedora, and, for a tag only, published as a GitHub release
-# with the update manifest (latest.json) the installed apps read. Nothing here bumps a
-# version or makes a tag.
+# Ghost in Blood: one .deb and one AppImage, each signed for the updater of the installed
+# Ghosts, tried on clean systems, and, for a tag only, published as a GitHub release with the
+# list (latest.json) that installed Ghosts read. Nothing here bumps a version or makes a tag.
 jobs:
-  bundle:
+  release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 30
     permissions: { contents: write }
     steps:
       - uses: actions/checkout@v4
@@ -23,101 +20,41 @@ jobs:
       - name: the tag is the version
         if: startsWith(github.ref, 'refs/tags/')
         run: python3 tools/version.py check-tag "$GITHUB_REF_NAME"
-      - name: system libraries
+      - uses: ./.github/actions/blood
+      - name: speech to text, which also gets the models
+        run: blood/apps/read_try/test.sh
+      - name: the package and the AppImage
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev clang libclang-dev lld patchelf \
-            libpipewire-0.3-dev libspa-0.2-dev libpulse-dev libasound2-dev \
-            minisign
-      - uses: Swatinem/rust-cache@v2
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
-      - run: pnpm install --frozen-lockfile
-      # The updater's artifacts are signed with the repository's key; the key
-      # has no password. Never printed: the bundler reads it from the environment.
-      - name: the bundle, signed
+          version=$(python3 -I -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          blood/apps/linux/package.sh "$version" dist/bundle
+      - name: on clean systems
+        run: |
+          blood/apps/linux/package_test.sh dist/bundle/*.deb
+          blood/apps/linux/appimage_test.sh dist/bundle/*.AppImage
+      # Signed only now, so what didn't pass never gets a signature. The key has no password and
+      # is never printed. Installed Ghosts carry the public half, and so does this repository:
+      # a key that doesn't belong to it is caught here and not on someone's computer.
+      - name: signed
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+          set -euo pipefail
+          if [ -z "$KEY" ]; then
             echo "::error::the repository secret TAURI_SIGNING_PRIVATE_KEY is not set (docs/releasing.md, The update key)"
             exit 1
           fi
-          pnpm tauri build --ci --config src-tauri/tauri.release.conf.json
-      - name: collect
-        run: |
-          mkdir -p dist/bundle
-          cp target/release/bundle/deb/*.deb target/release/bundle/deb/*.deb.sig \
-             target/release/bundle/appimage/*.AppImage target/release/bundle/appimage/*.AppImage.sig \
-             dist/bundle/
-          ls -la dist/bundle
-      # Each signature checks against the public key the app carries (tauri.conf.json), so
-      # a key that does not match the app's is caught here and not on a person's machine.
-      - name: the signatures match the app's key
-        run: |
-          python3 -I -c 'import json,base64,sys; print(base64.b64decode(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"]).decode())' \
-            apps/desktop/src-tauri/tauri.conf.json > "$RUNNER_TEMP/ghost.pub"
+          umask 077
+          key=$RUNNER_TEMP/key one=$RUNNER_TEMP/one.minisig
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY" | base64 -d > "$key"
+          version=$(python3 -I -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
           for f in dist/bundle/*.deb dist/bundle/*.AppImage; do
-            base64 -d < "$f.sig" > "$RUNNER_TEMP/one.minisig"
-            minisign -V -q -p "$RUNNER_TEMP/ghost.pub" -m "$f" -x "$RUNNER_TEMP/one.minisig"
-            echo "signed: $(basename "$f")"
+            says=$(printf 'timestamp:%s\tfile:%s\tversion:%s' "$(date +%s)" "$(basename "$f")" "$version")
+            echo | minisign -S -s "$key" -m "$f" -x "$one" -t "$says" >/dev/null
+            minisign -V -p blood/apps/linux/release.pub -m "$f" -x "$one"
+            base64 -w0 "$one" > "$f.sig"
           done
-      # In /usr/bin, with nothing set, the daemon must report the commit recorded in
-      # ghost-build.json and find ONNX Runtime and Silero VAD under /usr/lib/heka-ghost-desktop/
-      # on its own. Parakeet is downloaded on first run rather than bundled. Debian 13 (glibc
-      # 2.41) runs the Ubuntu 24.04 build; Debian 12 (glibc 2.36) is not supported.
-      - name: install test in a clean Ubuntu 24.04 and 26.04 and Debian 13
-        run: |
-          for image in ubuntu:24.04 ubuntu:26.04 debian:13; do
-            echo "::group::$image"
-            docker run --rm -e COMMIT="$(git rev-parse HEAD)" -v "$PWD/dist/bundle":/bundle:ro "$image" bash -ec '
-              apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /bundle/*.deb >/dev/null
-              ghostd version | tee /dev/stderr | grep -qF "release ${COMMIT:0:7}"
-              ghostd restore-volumes
-              out=$(ghostd check 2>&1) || true
-              printf "%s\n" "$out"
-              grep -q "onnxruntime: /usr/lib/heka-ghost-desktop/onnxruntime/libonnxruntime.so.1.24.4" <<<"$out"
-              grep -q "silero_vad: /usr/lib/heka-ghost-desktop/models/silero_vad.onnx" <<<"$out"
-              ldd /usr/bin/heka-ghost-desktop /usr/bin/ghostd | { ! grep "not found"; }
-              useradd -m person
-              su person -c "mkdir -p ~/.config/ghost ~/.local/share/ghost ~/.config/autostart ~/.cache/ghost/models && echo x > ~/.local/share/ghost/dictation.json && echo x > ~/.config/autostart/heka-ghost-desktop.desktop && echo x > ~/.cache/ghost/models/m.onnx"
-              before=$(find /home/person -printf "%y %s %p\n" | sort)
-              upgrade=$(dpkg -i /bundle/*.deb 2>&1)
-              if grep -q "ghostd uninstall" <<<"$upgrade"; then echo "the note printed on an upgrade"; exit 1; fi
-              removed=$(DEBIAN_FRONTEND=noninteractive apt-get remove -y heka-ghost-desktop 2>&1)
-              printf "%s\n" "$removed" | grep -i ghost
-              grep -q "nothing there was deleted" <<<"$removed"
-              grep -q "run .ghostd uninstall. before removing the package" <<<"$removed"
-              if [ -e /usr/bin/ghostd ]; then echo "ghostd is still installed"; exit 1; fi
-              [ "$before" = "$(find /home/person -printf "%y %s %p\n" | sort)" ]'
-            echo "::endgroup::"
-          done
-      - name: the AppImage carries the daemon
-        run: |
-          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/dist/bundle/*.AppImage --appimage-extract >/dev/null
-          squashfs-root/usr/bin/ghostd version | tee /dev/stderr | grep -qF "release $(git -C "$GITHUB_WORKSPACE" rev-parse --short=7 HEAD)"
-      - name: the AppImage on Arch and Fedora
-        run: |
-          for image in archlinux:latest fedora:latest; do
-            echo "::group::$image"
-            docker run --rm -v "$RUNNER_TEMP/squashfs-root":/app:ro \
-              -v "$PWD/scripts/distro-check.sh":/check.sh:ro \
-              "$image" bash /check.sh "$(git rev-parse HEAD)"
-            echo "::endgroup::"
-          done
-      # Confirm zero .map source maps ship in dist/, the .deb, the AppImage, or the shell binary.
-      - name: no source map ships
-        run: |
-          set -euo pipefail
-          if find apps/desktop/dist -name '*.map' | grep .; then echo "::error::a source map is in dist"; exit 1; fi
-          if dpkg-deb -c dist/bundle/*.deb | awk '{print $NF}' | grep -E '\.map$'; then echo "::error::a source map is in the .deb"; exit 1; fi
-          if find "$RUNNER_TEMP/squashfs-root" -name '*.map' | grep .; then echo "::error::a source map is in the AppImage"; exit 1; fi
-          shell="$RUNNER_TEMP/squashfs-root/usr/bin/heka-ghost-desktop"
-          if grep -a -o -E 'assets/[A-Za-z0-9_.-]+\.js\.map' "$shell" | head -3 | grep .; then echo "::error::the shell embeds a source map"; exit 1; fi
+          chmod 644 dist/bundle/*.sig
       # The notes: GitHub's own from the merged pull requests for a tag; a dry run says it is one.
       - name: release notes
         env: { GH_TOKEN: "${{ github.token }}" }

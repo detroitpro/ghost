@@ -103,7 +103,6 @@ jobs:
               - 'packages/api/openapi.json'
             packaging:
               - '.github/workflows/ci.yml'
-              - '.github/workflows/release.yml'
               - 'apps/desktop/src-tauri/tauri*.conf.json'
               - 'apps/desktop/src-tauri/build.rs'
               - 'apps/desktop/src-tauri/Cargo.toml'
@@ -119,6 +118,7 @@ jobs:
               - 'package.json'
             blood:
               - 'blood/**'
+              - '.github/actions/blood/**'
               - '.github/workflows/ci.yml'
 
   # Python repository tools under tools/ and scripts/: ruff over all Python files, plus
@@ -360,15 +360,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: install Blood (pinned)
-        run: |
-          set -euo pipefail
-          ver="0.0.28"
-          sha="6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
-          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${ver}/blood-${ver}-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
-          echo "${sha}  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/blood
       - run: blood check
         working-directory: blood
       - run: blood test
@@ -378,18 +370,9 @@ jobs:
       - run: blood build --release bubble.main -o "$RUNNER_TEMP/bubble"
         working-directory: blood
       - name: D-Bus against GLib
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends dbus python3-gi
-          blood/apps/dbus_try/test.sh
+        run: blood/apps/dbus_try/test.sh
       - name: sound, on a made-up card
-        run: |
-          sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-pulse wireplumber pulseaudio-utils
-          blood/apps/mic_try/test.sh
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ghost/blood
-          key: speech-${{ hashFiles('blood/apps/read_try/test.sh') }}
+        run: blood/apps/mic_try/test.sh
       - name: speech to text
         run: blood/apps/read_try/test.sh
       # Every test from here on tests this one program.
@@ -399,17 +382,14 @@ jobs:
           blood build --release linux.main -o "$RUNNER_TEMP/ghost"
           echo "GHOST=$RUNNER_TEMP/ghost" >> "$GITHUB_ENV"
       - name: a whole dictation
-        run: |
-          sudo apt-get install -y -qq --no-install-recommends libglib2.0-bin
-          blood/apps/linux/test.sh
-      - name: the package, on clean systems
+        run: blood/apps/linux/test.sh
+      - name: the package and the AppImage, on clean systems
         run: |
           blood/apps/linux/package.sh 0.0.1 "$RUNNER_TEMP/package"
           blood/apps/linux/package_test.sh "$RUNNER_TEMP"/package/*.deb
+          blood/apps/linux/appimage_test.sh "$RUNNER_TEMP"/package/*.AppImage
       - name: an update, from a made-up GitHub
-        run: |
-          sudo apt-get install -y -qq --no-install-recommends minisign
-          blood/apps/linux/update_test.sh
+        run: blood/apps/linux/update_test.sh
 
   # The one check main's ruleset requires, so adding or renaming a job above needs no
   # settings change. Succeeds when `changes` passed and every other job either passed or

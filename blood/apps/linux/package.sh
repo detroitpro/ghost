@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Makes Ghost's Debian package. It has the name of the Rust version's, so it takes its place, and keeps its key, its
-# permissions and starting at login. Needs dpkg-deb and the models that apps/read_try/test.sh downloads.
+# Makes what people install: a Debian package, and an AppImage for every other Linux. They have the names of the Rust
+# version's, so they take its place, and keep its key, its permissions and starting at login. Needs dpkg-deb, mksquashfs
+# and the models that apps/read_try/test.sh downloads.
 # With GHOST=FILE it packs that program and builds none. With KEY=FILE it trusts that key for updates, for tests.
 # Usage: blood/apps/linux/package.sh VERSION OUT_DIR
 set -euo pipefail
@@ -53,6 +54,25 @@ mkdir -p "$doc"
   printf '\n\n---- The letters are Inter ----\n\n'; cat "$root/blood/packages/look/font/OFL.txt"
 } >"$doc/copyright"
 
+# The AppImage is the same folder, packed, behind a small program that opens it. That one needs nothing installed.
+runtime=$models/appimage-runtime-20251108
+if [[ ! -s $runtime ]]; then
+  curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$work/runtime"
+  echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $work/runtime" | sha256sum -c - >/dev/null
+  mv "$work/runtime" "$runtime"
+fi
+image=$out/${name}_${version}_amd64.AppImage
+cp -r "$work" "$work.dir" && trap 'rm -rf "$work" "$work.dir"' EXIT
+# What only a package can use.
+rm -r "$work.dir/etc" "$work.dir/usr/share/polkit-1" "$work.dir/usr/bin/$name"
+# The Rust version's entry for starting at login says --hidden.
+printf '#!/bin/sh\nif [ "$1" = --hidden ]; then shift; fi\nexec "$APPDIR/usr/bin/ghost" "$@"\n' >"$work.dir/AppRun"
+chmod 755 "$work.dir/AppRun"
+cp "$work.dir/usr/share/applications/$name.desktop" "$work.dir/usr/share/icons/hicolor/scalable/apps/$name.svg" "$work.dir/"
+mksquashfs "$work.dir" "$work.fs" -all-root -noappend -comp zstd -quiet -no-progress >/dev/null
+cat "$runtime" "$work.fs" >"$image" && rm "$work.fs"
+chmod 755 "$image"
+
 mkdir "$work/DEBIAN"
 echo "/etc/xdg/autostart/$name.desktop" >"$work/DEBIAN/conffiles"
 cat >"$work/DEBIAN/control" <<CONTROL
@@ -69,4 +89,5 @@ Homepage: https://github.com/detroitpro/ghost
 Description: Hold a key, talk, and the words are at your cursor
  Ghost turns speech into text on this computer. What you say never leaves it.
 CONTROL
-dpkg-deb --root-owner-group --build "$work" "$out/${name}_${version}_amd64.deb"
+# The models hardly get smaller, however hard one tries, so it may be quick.
+dpkg-deb --root-owner-group -Zzstd -z12 --build "$work" "$out/${name}_${version}_amd64.deb"

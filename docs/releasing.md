@@ -40,37 +40,30 @@ steps:
 
    Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
    - Verifies the tag matches `pyproject.toml` (`tools/version.py check-tag`).
-   - Builds the signed `.deb` and x86-64 AppImage bundles on `ubuntu-24.04` (glibc 2.39 so the
-     packages run on Ubuntu 24.04, Ubuntu 26.04, and Debian 13).
-   - Verifies minisign signatures against the public key in `tauri.conf.json`.
-   - Installs and verifies the `.deb` inside clean `ubuntu:24.04`, `ubuntu:26.04`, and
-     `debian:13` containers (`ghostd version`, `ghostd check`, `ldd`,
-     and non-destructive upgrade/remove checks).
-   - Extracts and verifies the AppImage inside clean `archlinux:latest` and `fedora:latest`
-     containers via `scripts/distro-check.sh`.
-   - Confirms zero `.map` source maps ship inside `dist/`, the `.deb`, or the AppImage.
-   - Generates `latest.json` (`tools/release_manifest.py`) and publishes the `.deb`, AppImage,
-     `.sig` files, and `latest.json` as a GitHub Release.
+   - Builds Ghost in Blood and packs it with `blood/apps/linux/package.sh`: a `.deb` and an x86-64
+     AppImage, on `ubuntu-24.04` (glibc 2.39).
+   - Installs, replaces and removes the `.deb` on clean Ubuntu 24.04, Ubuntu 26.04 and Debian 13,
+     and starts the AppImage on clean Arch, Fedora and openSUSE.
+   - Signs both and checks the signatures against `blood/apps/linux/release.pub`, the key every
+     installed Ghost trusts.
+   - Generates `latest.json` (`tools/release_manifest.py`) and publishes everything as a GitHub
+     Release.
 
 3. **Verify the published release.** Confirm the assets and `latest.json` exist on GitHub
-   Releases, and test **Settings › Privacy & App › Check now** on a machine running the
-   previous release.
+   Releases, and run `ghost update` on a machine with the previous release.
 
 ### Dry Run
 
-`gh workflow run release.yml --ref <branch>` runs the entire signed build and container
-verification workflow without publishing to GitHub Releases, saving
-the bundle as a 14-day workflow artifact.
+`gh workflow run release.yml --ref <branch>` does all of that without publishing, and keeps the
+files as a workflow artifact for 14 days.
 
 ## Supported Distributions
 
-x86-64 Linux only:
+x86-64 Linux with glibc 2.38 or newer. Nothing else has to be installed; the models are inside.
 
-- **`.deb`**: Ubuntu 24.04, Ubuntu 26.04, and Debian 13 (Debian 12's older glibc 2.36 is not
-  supported).
-- **AppImage**: Arch, Fedora, and other x86-64 Linux desktops with PipeWire, ALSA, X11 or
-  XWayland, Mesa, fontconfig/FreeType/HarfBuzz/FriBidi, Wayland client libraries, and FUSE 2
-  (or `--appimage-extract-and-run`).
+- **`.deb`**: Ubuntu 24.04, Ubuntu 26.04 and Debian 13. Debian 12's glibc 2.36 is too old.
+- **AppImage**: Arch, Fedora, openSUSE and others. On its first start it puts itself in the menu
+  and starts at login from then on. Where FUSE is missing, `--appimage-extract-and-run` starts it.
 
 ## Nightly
 
@@ -80,56 +73,32 @@ when `main` has commits ahead of the latest `v*` tag. It operates in an isolated
 (`~/.cache/ghost-nightly/ghost`), opens a version bump PR that passes normal CI, then tags and
 pushes after merge.
 
-## The Bundle
-
-Ghost ships as a single desktop bundle carrying both `heka-ghost-desktop` and `ghostd`
-(`make bundle` / `pnpm tauri build`):
-
-1. **`scripts/sidecars.sh`**:
-   - Stages ONNX Runtime 1.24.4 (`scripts/onnxruntime.sh stage`) into
-     `apps/desktop/src-tauri/resources/onnxruntime/`.
-   - Stages Silero VAD (`scripts/models.sh stage`) and its licence into
-     `apps/desktop/src-tauri/resources/models/`.
-   - Writes `apps/desktop/src-tauri/resources/ghost-build.json` with build kind, commit SHA,
-     dirty flag, and version.
-   - Builds `ghostd` and copies it to `apps/desktop/src-tauri/binaries/ghostd-<target-triple>`.
-2. **Frontend build**: `pnpm --filter @ghost/desktop build` (production builds emit zero `.map`
-   source maps).
-3. **Tauri bundler**: compiles `heka-ghost-desktop` and produces `.deb` and `.AppImage` bundles
-   under `target/release/bundle/`.
-
-The installed `.deb` places `ghostd` and `heka-ghost-desktop` in `/usr/bin/` and bundled
-resources in `/usr/lib/heka-ghost-desktop/` (`onnxruntime/libonnxruntime.so.1.24.4`,
-`models/silero_vad.onnx`, `ghost-build.json`).
-
-### Speech Models
-
-| Model | Location | Source |
-|---|---|---|
-| Silero VAD (`silero_vad.onnx`) | `GHOST_MODELS_DIR` → bundle `models/` → `~/.cache/ghost/models/` | Bundled in releases; fetched & SHA-256 verified by `scripts/models.sh` in checkouts (MIT, `snakers4/silero-vad` v6.0). |
-| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3/`, ~2.5 GB) | `GHOST_STT_DIR` → `~/.cache/ghost/models/parakeet-tdt-0.6b-v3/` | Downloaded once on first run (`ghostd models fetch` or onboarding) or via `scripts/models.sh parakeet` in checkouts; SHA-256 verified against pinned Hugging Face revision (`istupakov/parakeet-tdt-0.6b-v3-onnx`, CC-BY-4.0). |
-
 ## The update key
 
-Installed releases check `https://github.com/detroitpro/ghost/releases/latest/download/latest.json`
-at launch and daily (**Settings › Privacy & App › Check for updates automatically**). Updates
-are signed with a passwordless minisign key pair:
+Installed Ghosts read `https://github.com/detroitpro/ghost/releases/latest/download/latest.json`
+once a day (`"updates": false` in `taste.json` turns that off) and install only what this key
+signed. It is a minisign key without a password, made by the Rust version's tools:
 
 - **Private key**: repository secret `TAURI_SIGNING_PRIVATE_KEY` (used only by `release.yml`,
   never printed or committed).
-- **Public key**: embedded in `apps/desktop/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+- **Public key**: `blood/apps/linux/release.pub`, inside every package. The Rust version has the
+  same one in `tauri.conf.json`, so its installations update to this version.
 
-To rotate the key:
+To change the key:
 
-1. Generate a new key pair off-repo: `pnpm tauri signer generate -w <file> -p "" --ci`.
-2. Commit the new public key in `tauri.conf.json` and cut a bridge release signed with the old
-   private key so existing installs trust the new key after updating.
-3. Update `TAURI_SIGNING_PRIVATE_KEY` (`gh secret set TAURI_SIGNING_PRIVATE_KEY < <file>`),
-   delete `<file>`, and cut the next release normally.
+1. Make a new pair outside the repository: `minisign -G -W -p new.pub -s new.key` (with minisign 2
+   also `-E`).
+2. Put `new.pub` in `release.pub` and make a release, still signed with the old key, so that
+   installed Ghosts learn the new one.
+3. `base64 -w0 new.key | gh secret set TAURI_SIGNING_PRIVATE_KEY`, delete `new.key`, and make the
+   next release.
 
-Development builds from a git checkout never offer auto-updates.
+A Ghost built from a checkout never replaces itself.
 
 ## What Each Build Says It Is
+
+`ghost version` prints the version, or "built from the source". The rest of this page is about the
+Rust version, which isn't released any more.
 
 `ghostd version`, `GET /status`, and **Settings › Privacy & App** report `version` and
 `build: { kind, commit, dirty }`:

@@ -1,0 +1,193 @@
+/// The desktop's portal: the shortcut, Escape while dictating, and typing. GNOME and KDE ask the user once, in a window
+/// of their own.
+///
+/// Learned from GNOME 50 with the Rust version:
+/// - A shortcut belongs to an app id, and binding replaces everything that id had. A bound key is taken from all other
+///   programs until its session closes. So Escape gets an id of its own and a session that lasts one dictation.
+/// - An app id counts only when a `.desktop` file by that name exists.
+/// - Keys sent without waiting for each answer overtake each other. "the" arrives as "teh".
+/// - A request that is given up while its window is still open leaves a session behind that looks like screen sharing. So
+///   a question may stay open for a long time.
+namespace desktop
+
+priv const PORTAL: str = "org.freedesktop.portal.Desktop"
+priv const PORTAL_PATH: str = "/org/freedesktop/portal/desktop"
+priv const SHORTCUTS: str = "org.freedesktop.portal.GlobalShortcuts"
+priv const REMOTE: str = "org.freedesktop.portal.RemoteDesktop"
+priv const SECOND: u64 = 1_000_000_000
+/// For steps that never ask the user anything.
+priv const QUIET: u64 = 10 * SECOND
+/// How long a window with a question may stay open.
+pub const QUESTION: u64 = 900 * SECOND
+
+@derive(Eq, Show)
+pub enum Refusal {
+    /// This desktop doesn't have it.
+    Missing
+    /// The user said no.
+    No
+    Broken { what: str }
+}
+
+priv fn refusal(e: dbus.Error) -> Refusal {
+    match e {
+        .NoBus => .Missing,
+        .TimedOut => .Broken("no answer from the portal"),
+        .Broken { what } => .Broken(what.clone()),
+        .Remote { name, .. } => {
+            let unknown = name.ends_with("UnknownMethod") || name.ends_with("UnknownInterface") || name.ends_with("ServiceUnknown")
+            if unknown { .Missing } else { .Broken(name.clone()) }
+        },
+    }
+}
+
+/// A connection the portal knows under one app id.
+pub linear struct Portal { priv bus: dbus.Bus, priv count: u64 }
+
+/// Connects as `app`. A portal from before 1.19 can't be told a name and works it out by itself, which is fine unless
+/// `strict`: two shortcuts under one name would replace each other.
+pub fn Portal.open(app: str, strict: bool) -> Portal
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let bus = dbus.Bus.session() catch { e => fail refusal(e) }
+    let p = Portal { bus: move bus, count: 0 }
+    let known = try p.bus.call_within(dbus.Call { to: PORTAL, path: PORTAL_PATH, interface: "org.freedesktop.host.portal.Registry",
+        member: "Register", body: [dbus.text(app), dbus.options([])] }, QUIET)
+    if known is .Err(e) {
+        let why = refusal(e)
+        if strict || !(why is .Missing) {
+            Portal.close(move p)
+            fail why
+        }
+    }
+    move p
+}
+
+pub fn Portal.close(move p: Portal) needs { std.sys.Net, std.sys.Poll } {
+    let Portal { bus, count: _ } = move p
+    let _ = dbus.Bus.close(move bus)
+}
+
+/// Calls something that answers later, through a request, and gives its results.
+priv fn Portal.request(mut p: Portal, interface: str, member: str, move body: Vec<dbus.Value>, move options: Vec<(str, dbus.Value)>, wait: u64)
+    -> dbus.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    p.count += 1
+    let token = "ghost${p.count}"
+    options.push(("handle_token", dbus.text(token)))
+    body.push(dbus.options(move options))
+    // We know the request's path before it exists, so its answer can't come before we listen.
+    let path = "$PORTAL_PATH/request/${p.bus.name.replace(":", "").replace(".", "_")}/$token"
+    let rule = "type='signal',sender='$PORTAL',interface='org.freedesktop.portal.Request',member='Response',path='$path'"
+    p.bus.listen(rule) catch { e => fail refusal(e) }
+    let end = std.sys.Clock.now() + wait
+    let _ = p.bus.call_within(dbus.Call { to: PORTAL, path: PORTAL_PATH, interface: interface.clone(), member: member.clone(),
+        body: move body }, QUIET) catch { e => fail refusal(e) }
+    loop {
+        let now = std.sys.Clock.now()
+        let .Some(m) = p.bus.next(if end > now { end - now } else { 0 }) catch { e => fail refusal(e) } else {
+            fail .Broken("no answer to $member")
+        }
+        if m.path != path || m.member != "Response" || m.body.len() != 2 { continue }
+        match m.body[0] {
+            .U32(0) => return m.body[1].clone(),
+            .U32(1) => fail .No,
+            _ => fail .Broken("$member ended"),
+        }
+    }
+}
+
+priv fn Portal.session(mut p: Portal, interface: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let token = "ghost_session${p.count}"
+    let made = p.request(interface, "CreateSession", [], [("session_handle_token", dbus.text(token))], QUIET)?
+    match made.at("session_handle") {
+        .Some(.Str(path)) | .Some(.Path(path)) => path.clone(),
+        _ => fail .Broken("a session without a name"),
+    }
+}
+
+/// Ends a session: its key is everyone's again, or its typing stops.
+pub fn Portal.end(mut p: Portal, session: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let _ = p.bus.call_within(dbus.Call { to: PORTAL, path: session.clone(), interface: "org.freedesktop.portal.Session",
+        member: "Close" }, QUIET) catch {
+        // Already gone, or going with the connection.
+        dbus.Error.Remote { .. } | dbus.Error.TimedOut | dbus.Error.Broken { .. } | dbus.Error.NoBus => [],
+    }
+}
+
+/// Takes `key` for us, such as `F9`, and gives the session it is bound in. The first time the desktop asks the user, who
+/// may choose another key.
+pub fn Portal.bind(mut p: Portal, id: str, says: str, key: str, wait: u64) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let session = p.session(SHORTCUTS)?
+    let shortcut = dbus.structure([dbus.text(id), dbus.options([("description", dbus.text(says)), ("preferred_trigger", dbus.text(key))])])
+    let bound = try p.request(SHORTCUTS, "BindShortcuts",
+        [.Path(session.clone()), .Array(dbus.List { of: "(sa{sv})", items: [move shortcut] }), dbus.text("")], [], wait)
+    let heard = try p.bus.listen("type='signal',sender='$PORTAL',interface='$SHORTCUTS',path='$PORTAL_PATH'")
+    if bound is .Err(e) {
+        p.end(session)
+        fail e.clone()
+    }
+    if heard is .Err(e) {
+        p.end(session)
+        fail refusal(e)
+    }
+    session
+}
+
+/// Waits for the shortcut `id` of `session`: true for down, false for up, `.None` when the time is up.
+pub fn Portal.press(mut p: Portal, session: str, id: str, wait: u64) -> Option<bool>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let end = std.sys.Clock.now() + wait
+    loop {
+        let now = std.sys.Clock.now()
+        let .Some(m) = p.bus.next(if end > now { end - now } else { 0 }) catch { e => fail refusal(e) } else { return .None }
+        if m.interface != SHORTCUTS || m.body.len() < 2 || m.body[0] != dbus.Value.Path(session.clone()) || m.body[1] != dbus.text(id) { continue }
+        match m.member {
+            "Activated" => return .Some(true),
+            "Deactivated" => return .Some(false),
+            _ => {},
+        }
+    }
+}
+
+/// A keyboard of our own, open. `again` opens it next time without asking the user.
+pub struct Keyboard { pub session: str, pub again: Option<str> }
+
+pub fn Portal.keyboard(mut p: Portal, again: Option<str>) -> Keyboard needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let session = p.session(REMOTE)?
+    // Only a keyboard, and the permission holds until the user takes it back.
+    let options: Vec<(str, dbus.Value)> = [("types", .U32(1)), ("persist_mode", .U32(2))]
+    if again is .Some(token) { options.push(("restore_token", dbus.text(token))) }
+    let started = try {
+        let _ = p.request(REMOTE, "SelectDevices", [.Path(session.clone())], move options, QUIET)?
+        p.request(REMOTE, "Start", [.Path(session.clone()), dbus.text("")], [], QUESTION)?
+    }
+    match started {
+        .Ok(results) => {
+            let next: Option<str> = if results.at("restore_token") is .Some(.Str(t)) { .Some(t.clone()) } else { .None }
+            Keyboard { session, again: move next }
+        },
+        .Err(e) => {
+            p.end(session)
+            fail e.clone()
+        },
+    }
+}
+
+/// Types letters one by one, plain ones only: a letter without a key on this keyboard is dropped by GNOME without a word. On a failure some may have arrived, and no key stays down.
+pub fn Portal.type(mut p: Portal, k: Keyboard, letters: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    for letter in letters.chars() {
+        let sign: u32 = letter
+        for down in [1u32, 0u32] {
+            p.key(k.session, sign, down) catch { e => {
+                // It may have gone down all the same. The first failure is the one that counts.
+                if down == 1 && (try p.key(k.session, sign, 0)) is .Err(second) { fail if e is .Missing { second.clone() } else { e } }
+                fail e
+            } }
+        }
+    }
+}
+
+priv fn Portal.key(mut p: Portal, session: str, sign: u32, down: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let _ = p.bus.call_within(dbus.Call { to: PORTAL, path: PORTAL_PATH, interface: REMOTE, member: "NotifyKeyboardKeysym",
+        body: [.Path(session.clone()), dbus.options([]), .I32(sign.to_i32()), .U32(down)] }, QUIET) catch { e => fail refusal(e) }
+}

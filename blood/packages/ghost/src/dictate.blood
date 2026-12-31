@@ -8,8 +8,15 @@ pub const HOLD: u64 = 300 * MS
 /// Ten minutes. Then it stops by itself and reads what was said.
 pub const LIMIT: u64 = 600_000 * MS
 
+/// Why words didn't get to the cursor.
 @derive(Copy, Eq, Show)
-pub enum Why { Moved, CannotType }
+pub enum Why {
+    Secret
+    Moved
+    CannotType
+    /// Typing stopped, or the keyboard moved, with some of it written.
+    Halfway
+}
 
 @derive(Copy, Eq, Show)
 pub enum Outcome {
@@ -24,12 +31,12 @@ pub enum Outcome {
 }
 
 /// Listens until the finger says it is done. False when Escape said to drop it.
-priv fn hear(began: u64) -> bool needs { Key, Listener, Room, std.sys.Clock } fails { Trouble } {
+priv fn hear(began: u64) -> bool needs { Key, Escape, Listener, Room, std.sys.Clock } fails { Trouble } {
     Room.hush()
     defer Room.unhush()
     loop {
         Listener.listen()?
-        if Key.escaped() { return false }
+        if Escape.pressed() { return false }
         while Key.next() is .Some(press) {
             // Down again after a tap, or up after a hold.
             if press.down || press.at - began >= HOLD { return true }
@@ -38,28 +45,44 @@ priv fn hear(began: u64) -> bool needs { Key, Listener, Room, std.sys.Clock } fa
     }
 }
 
-/// Puts the words where the cursor is, if it is still the same field, or else on the clipboard.
-priv fn deliver(words: Words, meant: Field) -> Outcome needs { Screen, Hand, Memory } {
-    let now = Screen.field()
-    if now.secret { return .Secret }
+priv fn check(meant: Field) needs { Desk } fails { Why } {
+    let now = Desk.field()
+    if now.secret { fail .Secret }
+    if !meant.still(now) { fail .Moved }
+}
+
+/// Writes at the cursor, once, and only in the field it was meant for.
+priv fn write(words: Words, meant: Field) needs { Desk } fails { Why } {
+    check(meant)?
+    if Desk.write(words) { return }
+    let .Some(plain) = words.plain() else { fail .CannotType }
+    Desk.open_keys() catch { _ => fail .CannotType }
+    defer Desk.close_keys()
+    check(meant)?
+    Desk.type(plain) catch { _ => fail .Halfway }
+    check(meant) catch { _ => fail .Halfway }
+}
+
+/// Gets the words to the cursor, or else to the clipboard.
+priv fn deliver(words: Words, meant: Field) -> Outcome needs { Desk, Memory } {
+    let written = try write(words, meant)
+    if written is .Err(.Secret) { return .Secret }
     Memory.keep(words, meant.app)
-    let why = Why.Moved
-    if now.id == meant.id {
-        why = .CannotType
-        if (try Hand.write(words)).is_ok() { return .Written(words.length()) }
-    }
-    match try Hand.copy(words) {
+    let .Err(why) = written else { return .Written(words.length()) }
+    match try Desk.copy(words) {
         .Ok(_) => .Copied(why),
         .Err(trouble) => .Failed(trouble),
     }
 }
 
 /// Waits for the key and takes one dictation.
-pub fn once() -> Outcome needs { Key, Listener, Screen, Hand, Room, Memory, Face, std.sys.Clock } {
-    let press = Key.wait()
-    while !press.down { press = Key.wait() }
-    let field = Screen.field()
+pub fn once() -> Outcome needs { Key, Escape, Listener, Desk, Room, Memory, Face, std.sys.Clock } {
+    let press = Key.wait() catch { trouble => return .Failed(trouble) }
+    while !press.down { press = Key.wait() catch { trouble => return .Failed(trouble) } }
+    let field = Desk.aim()
     if field.secret { return .Secret }
+    Escape.take()
+    defer Escape.give_back()
     Face.show(.Listening)
     defer Face.show(.Resting)
     defer Listener.stop()
@@ -68,7 +91,7 @@ pub fn once() -> Outcome needs { Key, Listener, Screen, Hand, Room, Memory, Face
         if !hear(press.at)? { return .Cancelled }
         Face.show(.Writing)
         let words = Listener.finish()?
-        if Key.escaped() { return .Cancelled }
+        if Escape.pressed() { return .Cancelled }
         if words.is_empty() { return .NothingHeard }
         deliver(words, field)
     } catch { trouble => .Failed(trouble) }

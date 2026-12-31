@@ -1,0 +1,9 @@
+/// What Ghost asks of a Linux desktop: which text field has the keyboard, typing into it, and the shortcut.
+Package {
+    name: "desktop"
+    caps: [.Clock, .Env, .Net]
+    deps: [
+        Dep { name: "dbus", caps: [.Clock, .Env, .Net] }
+        Dep { name: "ghost", caps: [] }
+    ]
+}

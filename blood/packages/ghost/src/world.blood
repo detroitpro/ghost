@@ -8,16 +8,22 @@ pub struct Press { pub down: bool, pub at: u64 }
 
 /// Why something outside didn't work.
 @derive(Copy, Eq, Show)
-pub enum Trouble { NoMicrophone, NoModel, CannotType, CannotCopy }
+pub enum Trouble { NoKey, NoMicrophone, NoModel, CannotType, CannotCopy }
 
-/// The dictation key and Escape. Down and up always take turns: see `Finger`.
+/// The dictation key. Down and up always take turns: see `Finger`.
 pub service Key {
     /// The next press that hasn't been looked at, without waiting.
     fn next() -> Option<Press>;
-    /// The same, but waits for one.
-    fn wait() -> Press;
-    /// Whether Escape was pressed since the dictation key last went down, or Cancel in the tray.
-    fn escaped() -> bool;
+    /// The same, but waits for one. Fails when none can come any more.
+    fn wait() -> Press fails { Trouble };
+}
+
+/// Escape, or Cancel in the tray. Escape belongs to all programs, so Ghost has it only while it dictates.
+pub service Escape {
+    fn take();
+    /// Whether it was pressed since it was taken.
+    fn pressed() -> bool;
+    fn give_back();
 }
 
 /// The microphone and the speech model together. The rest of Ghost never sees sound, only words.
@@ -31,20 +37,35 @@ pub service Listener {
     fn stop();
 }
 
-/// The text field that has the keyboard.
+/// What has the keyboard. Any part may be empty: many programs don't say.
 @derive(Eq, Show)
 pub struct Field {
-    pub id: str
+    /// The text field itself.
+    pub place: str = ""
+    pub window: str = ""
     pub app: str = ""
     /// For passwords and PINs. Ghost never writes there.
     pub secret: bool = false
 }
 
-pub service Screen { fn field() -> Field; }
+/// Whether the keyboard is still where it was, as far as anyone can tell.
+pub fn Field.still(meant: Field, now: Field) -> bool {
+    (meant.place.is_empty() || meant.place == now.place) && (meant.window.is_empty() || meant.window == now.window)
+        && (meant.app.is_empty() || meant.app == now.app)
+}
 
-pub service Hand {
-    /// Writes where the cursor is.
-    fn write(words: Words) fails { Trouble };
+/// The desktop only does what it is told. When to write, and when not to, is decided in `deliver`.
+pub service Desk {
+    /// A dictation begins here. `write` goes to this field or nowhere.
+    fn aim() -> Field;
+    fn field() -> Field;
+    /// Writes everything at the cursor at once. False when that can't be done here. Then nothing was written.
+    fn write(words: Words) -> bool;
+    /// Opens a keyboard of our own. The first time the desktop asks the user, so a lot can change meanwhile.
+    fn open_keys() fails { Trouble };
+    /// Types letter by letter, wherever the keyboard is by then.
+    fn type(words: Words) fails { Trouble };
+    fn close_keys();
     fn copy(words: Words) fails { Trouble };
 }
 

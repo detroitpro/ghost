@@ -244,6 +244,7 @@ export default class GhostDesktop extends Extension {
             focus_fullscreen: fullscreen,
             app_id,
             wm_class,
+            window: w?.get_id() ?? null,
             workspace: global.workspace_manager.get_active_workspace_index(),
         });
     }
@@ -277,6 +278,7 @@ export default class GhostDesktop extends Extension {
             generation,
             app_id,
             wm_class,
+            window: w?.get_id() ?? null,
             has_text_input: hasTextInput,
             sensitive,
             caret,

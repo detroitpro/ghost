@@ -36,6 +36,13 @@ priv fn ask(mut b: dbus.Bus) -> bool
     let blob = dbus.Value.Array(dbus.List { of: "{sv}", items: [.Entry(dbus.Values { items: [.Str("b"), dbus.variant(.Bytes(move big))] })] })
     let sent = b.call(peer("Echo", [blob.clone()]))?
     good = say("3 MB goes there and back", sent == [blob.clone()])? && good
+    let many = [peer("Echo", [dbus.options([("n", .U64(n))])]) for n in 0..100u64]
+    many.push(peer("Fail", []))
+    many.push(peer("Slow", []))
+    let answers = b.call_all(move many, 500 * MS)?
+    let right = answers.len() == 102 && answers[100].is_none() && answers[101].is_none()
+    for n in 0..100u64 { right = right && answers[n] == .Some([dbus.options([("n", .U64(n))])]) }
+    good = say("a hundred calls at once, each with its own answer", right)? && good
     good
 }
 

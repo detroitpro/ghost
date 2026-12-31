@@ -1,0 +1,81 @@
+/// The dictation key and Escape. Each has a task that waits for the desktop to say something. Between dictations
+/// nothing runs at all.
+namespace linux
+
+priv const NEVER: u64 = 1 << 62
+
+/// Tells `presses` about the dictation key, until the desktop is gone.
+pub fn watch_key(app: str, key: str, presses: std.sync.Channel<ghost.Press>)
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { desktop.Refusal } {
+    defer presses.close()
+    let p = desktop.Portal.open(app, false)?
+    defer desktop.Portal.close(move p)
+    let session = p.bind("dictate", "Dictate (hold to talk, or tap)", key, desktop.QUESTION)?
+    loop {
+        if p.press(session, "dictate", NEVER)? is .Some(down) {
+            let _ = presses.send(ghost.Press { down, at: std.sys.Clock.now() })
+        }
+    }
+}
+
+/// Takes Escape when `wanted` says true and gives it back when it says false. Ghost works without it, so a desktop that
+/// can't, or a user who doesn't want to, is told once and not asked again.
+pub fn watch_escape(app: str, wanted: std.sync.Channel<bool>, pressed: std.sync.Shared<std.sync.Atomic<bool>>)
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    let ask = true
+    while (try wanted.recv()) is .Ok(want) {
+        if want && ask {
+            hold_escape(app, wanted, pressed) catch {
+                desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("Escape: $what"),
+                desktop.Refusal.Missing | desktop.Refusal.No => {
+                    std.sys.Stdio.eprintln("Escape can't stop a dictation here")
+                    ask = false
+                },
+            }
+        }
+    }
+}
+
+priv fn hold_escape(app: str, wanted: std.sync.Channel<bool>, pressed: std.sync.Shared<std.sync.Atomic<bool>>)
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { desktop.Refusal } {
+    let p = desktop.Portal.open(app, true)?
+    defer desktop.Portal.close(move p)
+    let session = p.bind("cancel", "Stop dictating (nothing is kept)", "Escape", desktop.QUESTION)?
+    while wanted.try_recv() is .Err(.Empty) {
+        if p.press(session, "cancel", 50 * MS)? == .Some(true) { pressed.with { p => p.store(true, .Release) } }
+    }
+    p.end(session)
+}
+
+pub layer Keys(presses: std.sync.Channel<ghost.Press>, finger: std.sync.Shared<std.sync.Mutex<ghost.Finger>>): ghost.Key
+    needs { std.sys.Clock } {
+    fn next() -> Option<ghost.Press> {
+        let now = std.sys.Clock.now()
+        finger.with_mutex { mut f =>
+            while presses.try_recv() is .Ok(press) { f.sent(press) }
+            f.next(now)
+        }
+    }
+    fn wait() -> ghost.Press fails { ghost.Trouble } {
+        finger.with_mutex { mut f =>
+            loop {
+                if f.next(std.sys.Clock.now()) is .Some(press) { return press }
+                let sent = presses.recv_timeout(if f.unsure() { ghost.GRACE } else { NEVER })
+                match sent {
+                    .Ok(press) => f.sent(press),
+                    .Err(.Timeout) => {},
+                    .Err(.Closed) => fail .NoKey,
+                }
+            }
+        }
+    }
+}
+
+pub layer Cancel(wanted: std.sync.Channel<bool>, pressed: std.sync.Shared<std.sync.Atomic<bool>>): ghost.Escape {
+    fn take() {
+        pressed.with { p => p.store(false, .Release) }
+        let _ = wanted.send(true)
+    }
+    fn pressed() -> bool { pressed.with { p => p.load(.Acquire) } }
+    fn give_back() { let _ = wanted.send(false) }
+}

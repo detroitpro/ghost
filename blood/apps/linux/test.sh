@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# One dictation from the key to the text, without a desktop: a stand-in for the portal presses the key and keeps what is
+# typed, and a made-up microphone plays a recording. gnome/test.sh does it in real windows. Needs what
+# apps/mic_try/test.sh needs, python3-gi, and the models that apps/read_try/test.sh downloads.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+if [[ -z ${WORK:-} ]]; then
+  WORK=$(mktemp -d)
+  models=${XDG_CACHE_HOME:-$HOME/.cache}/ghost/blood
+  export WORK models
+  (cd "$here/../.." && blood build --release linux.main -o "$WORK/ghost")
+  mkdir -m 700 "$WORK/run" "$WORK/home"
+  # A home of its own, or the keyring that Ghost asks for would open the real one's files.
+  unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME PULSE_SERVER PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
+  GIO_USE_VFS=local XDG_RUNTIME_DIR="$WORK/run" HOME="$WORK/home" exec dbus-run-session -- "$0"
+fi
+work=$WORK
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
+# shellcheck source=../../tools/own-sound.sh
+. "$here/../../tools/own-sound.sh"
+python3 "$here/gnome/portal.py" alone >"$work/portal.log" &
+pids+=("${sound_pids[@]}" $!)
+portal() {
+  gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop \
+    --method "dev.ghost.Test.$1" "${@:2}"
+}
+heard() { # Waits until Ghost says it.
+  for _ in $(seq 100); do grep -q "$1" "$work/ghost.log" && return; sleep 0.1; done
+  echo "FAIL Ghost never said $1:"; cat "$work/ghost.log"; exit 1
+}
+for _ in $(seq 50); do grep -q ready "$work/portal.log" && break; sleep 0.1; done
+"$work/ghost" --model "$models/en-ru-uk.tzf" --voice "$models/silero_vad.onnx" --app ghost-test 2>"$work/ghost.log" &
+ghost=$!
+pids+=("$ghost")
+for _ in $(seq 50); do [[ $(portal Seen) == *"binds dictate"* ]] && break; sleep 0.1; done
+portal Press dictate true >/dev/null
+heard Listening
+pacat --raw --format=s16le --rate=16000 --channels=1 --device=made_up "$here/../read_try/feathers.pcm"
+portal Press dictate false >/dev/null
+heard Written
+typed=$(portal Typed)
+awk '/VmHWM/ { printf "     %d MB of memory at most\n", $2 / 1024 }' "/proc/$ghost/status"
+want="Many people don't think about them as dinosaurs because they have feathers and can fly."
+if [[ $typed == *"$want"* ]]; then echo "ok   $typed"; else echo "FAIL $typed"; exit 1; fi

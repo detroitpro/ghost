@@ -1,0 +1,122 @@
+namespace linux
+
+/// Dictate anywhere: hold the key, talk, let go. The words appear where your cursor is.
+@derive(cli.Command)
+pub struct Options {
+    @cli.Command(help: "The speech model, a .tzf file")
+    model: str,
+    @cli.Command(help: "The model that hears where a voice is, silero_vad.onnx")
+    voice: str,
+    @cli.Command(help: "The key to ask the desktop for. You can choose another in its window", default: "F9")
+    key: str,
+    @cli.Command(help: "The microphone. Empty is the one the desktop uses", default: "")
+    microphone: str,
+    @cli.Command(help: "The name the desktop knows this program by: that of its .desktop file", default: "heka-ghost-desktop")
+    app: str,
+}
+
+/// Not there yet: other sound stays on, nothing is kept, and there is no bubble.
+priv layer Plain: ghost.Room, ghost.Memory {
+    fn hush() {}
+    fn unhush() {}
+    fn keep(_words: ghost.Words, _app: str) {}
+}
+
+priv layer Lines: ghost.Face needs { std.sys.Stdio } {
+    fn show(mood: ghost.Mood) { std.sys.Stdio.eprintln("$mood") }
+}
+
+/// Dictation after dictation, until the desktop goes away or takes the key back. Says why it stopped.
+priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
+    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { desktop.Refusal } {
+    let lines = std.sync.Shared.new_mutex<desktop.Lines>(desktop.Lines.open(o.app)?)
+    defer std.sync.Shared.release_mutex_with(move lines) { move l => desktop.Lines.close(move l) }
+    let screen = std.sync.Shared.new_mutex<desktop.Screen>(desktop.Screen.open())
+    defer std.sync.Shared.release_mutex_with(move screen) { move s => desktop.Screen.close(move s) }
+    let finger = std.sync.Shared.new_mutex<ghost.Finger>(ghost.Finger.new())
+    defer std.sync.Shared.release_mutex(move finger)
+    let presses: std.sync.Channel<ghost.Press> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move presses)
+    let wanted: std.sync.Channel<bool> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move wanted)
+    let orders: std.sync.Channel<Order> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move orders)
+    let says: std.sync.Channel<Microphone> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move says)
+    let sounds: std.sync.Channel<Sound> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move sounds)
+    let words: std.sync.Channel<ghost.Words> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move words)
+    let escaped = std.sync.Shared.new_atomic<bool>(false)
+    defer std.sync.Shared.release_atomic(move escaped)
+    scope {
+        let key = fork { watch_key(o.app, o.key, presses)? }
+        let escape = fork { watch_escape("${o.app}.Cancel", wanted, escaped) }
+        let ear = fork { listen_to(o.microphone, orders, says, sounds) }
+        let reader = fork { read(m, v, sounds, words) }
+        provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(presses, finger), Cancel(wanted, escaped),
+            Ear(orders, says, words), Plain, Lines } {
+            loop {
+                let outcome = ghost.once()
+                std.sys.Stdio.eprintln("$outcome")
+                if outcome == .Failed(.NoKey) || lines.with_mutex({ l => l.broken }) { break }
+            }
+        }
+        orders.close()
+        wanted.close()
+        std.tasks.Task.cancel(move escape)
+        std.tasks.Task.join_ok(move ear)
+        std.tasks.Task.join_ok(move reader)
+        if std.tasks.Task.is_finished(key) {
+            match std.tasks.Task.join(move key) {
+                .Ok(_) => .Broken("the key stopped"),
+                .Err(why) => why.clone(),
+            }
+        } else {
+            std.tasks.Task.cancel(move key)
+            .Broken("the desktop hung up")
+        }
+    }
+}
+
+priv fn run(o: Options) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
+    let m = tinyasr.Model.load(std.sys.Fs.read(o.model)?)?
+    let v = tinyasr.Vad.load(std.sys.Fs.read(o.voice)?)?
+    loop {
+        let why = serve(o, m, v) catch { e => e }
+        match why {
+            .Missing => {
+                std.sys.Stdio.eprintln("ghost: this desktop has no shortcuts for programs")
+                return 1
+            },
+            .No => {
+                std.sys.Stdio.eprintln("ghost: the desktop didn't give us the key")
+                return 1
+            },
+            .Broken { what } => std.sys.Stdio.eprintln("ghost: $what. Trying again"),
+        }
+        std.tasks.sleep(std.time.Duration { ns: 1_000_000_000 }) catch { std.tasks.Cancelled => return 0 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try {
+            let o = cli.parse<Options>(std.os.args())?
+            // Tasks side by side may not read the real environment, so they get a copy.
+            let environment = std.sys.Env.snapshot()
+            provide { std.sys.Env.Fixed(move environment) } { run(o)? }
+        } catch {
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("ghost: $kind $path")
+                1 },
+            tinyasr.TzfError { message } => { std.sys.Stdio.eprintln("ghost: $message")
+                1 },
+            tinyasr.VadError { message } => { std.sys.Stdio.eprintln("ghost: $message")
+                1 },
+            usage => cli.report(usage),
+        }
+    }
+}

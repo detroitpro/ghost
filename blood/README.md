@@ -13,10 +13,12 @@ Shell runs only JavaScript.
 | Folder | What it is |
 |---|---|
 | `packages/ghost` | Ghost itself: one dictation from the key to the text. It touches nothing outside directly, so tests run whole dictations in made-up time |
+| `packages/desktop` | What Ghost asks of a Linux desktop: which text field has the keyboard, writing in it, the shortcut, Escape, the keyring |
 | `packages/overlay` | A see-through window that floats above the others and lets clicks through. For any program |
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
 | `packages/tinyasr` | Speech to text with Telegram's TinyASR models. For any program |
+| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. No window or bubble yet |
 | `apps/hear` | The first dictation in Blood: listens for some seconds and prints what was said |
 | `apps/read_try` | Reads recordings with a speech model and says how long it took |
 | `apps/bubble` | A first try of Ghost's floating bubble on top of `overlay` |
@@ -38,11 +40,14 @@ blood run desk.main                     # what this desktop offers
 apps/dbus_try/test.sh                   # tries `dbus` against GLib, on a bus of its own
 blood run mic_try.main -- listen 2      # how fast the microphone starts, and how loud it is
 apps/mic_try/test.sh                    # tries `pulse` on a sound server of its own
+apps/linux/test.sh                      # a whole dictation, with a stand-in for the desktop
+apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
 apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time
 m=~/.cache/ghost/blood; blood run --release hear.main -- $m/en-ru-uk.tzf $m/silero_vad.onnx 10    # say something
 ```
 
-CI runs all of it except the GNOME test. That one needs GNOME Shell, so run it yourself after changing `overlay`.
+CI runs all of it except the two GNOME tests. They need GNOME Shell, so run them yourself: the bubble's after changing
+`overlay`, the one of `linux` after changing `ghost`, `desktop` or `linux`.
 
 ## Rules
 
@@ -70,9 +75,10 @@ nothing left to do.
 | `Redacted` | Dictated words print as `<REDACTED>`, so they can't slip into a log |
 | `linear` values | A microphone, bus or window that isn't closed doesn't compile |
 | `caps` | A package that shouldn't reach the internet can't |
+| Tasks and channels | Key, Escape, microphone and speech model each have a task, so none waits for another, and nothing runs between dictations |
 | SIMD and parallel loops | Speech to text without a C++ library |
 
-Still to use: tasks, so that reading never holds up the microphone; `@budget`, so that a test fails when the sound
+Still to use: `@budget`, so that a test fails when the sound
 path starts asking for memory; the simulated network for `dbus` and `pulse`; `bsqlite` for the history; `pkg/ui` for
 the window.
 

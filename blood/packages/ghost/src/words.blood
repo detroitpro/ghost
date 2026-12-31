@@ -5,11 +5,44 @@ namespace ghost
 @derive(Show)
 pub struct Words { priv inside: std.Redacted<str> }
 
-pub fn Words.of(move said: str) -> Words { Words { inside: std.Redacted.new(move said) } }
+/// Line ends, tabs and other signs that do something become spaces, and several spaces one: nothing dictated may press Enter.
+pub fn Words.of(said: str) -> Words {
+    let clean = ""
+    for c in said.chars() {
+        if c > ' ' && c != '\u{7f}' { clean.push_char(c) } else if !clean.ends_with(" ") { clean.push(" ") }
+    }
+    Words { inside: std.Redacted.new(clean.trim()) }
+}
+
+/// The same with plain quotes and dashes, for typing key by key. `.None` when a letter has no key of its own on an
+/// English keyboard, because GNOME drops those without a word.
+pub fn Words.plain(w: Words) -> Option<Words> {
+    let out = ""
+    for c in w.inside.expose().chars() {
+        match c {
+            '\u{2018}' | '\u{2019}' => out.push("'"),
+            '\u{201c}' | '\u{201d}' => out.push("\""),
+            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' => out.push("-"),
+            '\u{2026}' => out.push("..."),
+            '\u{a0}' | '\u{202f}' => out.push(" "),
+            _ if c < '\u{7f}' => out.push_char(c),
+            _ => return .None,
+        }
+    }
+    .Some(Words.of(out))
+}
+
+test "nothing dictated presses Enter" { assert Words.of("rm -rf /\nls\r\n\tdone\n").reveal() == "rm -rf / ls done" }
+
+test "typing key by key takes plain letters only" {
+    assert Words.of("It\u{2019}s \u{201c}fine\u{201d} \u{2014} really\u{2026}").plain() is .Some(w) && w.reveal() == "It's \"fine\" - really..."
+    assert Words.of("Привет").plain().is_none()
+    assert Words.of("café").plain().is_none()
+}
 
 pub fn Words.reveal(w: Words) -> view str from { w } { w.inside.expose() }
 
-pub fn Words.is_empty(w: Words) -> bool { w.inside.expose().trim().is_empty() }
+pub fn Words.is_empty(w: Words) -> bool { w.inside.expose().is_empty() }
 
 /// How many letters, for people who want to know if it worked.
 pub fn Words.length(w: Words) -> u64 {

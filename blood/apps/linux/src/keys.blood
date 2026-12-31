@@ -30,21 +30,36 @@ pub enum Wish {
 
 /// Escape, for as long as each dictation takes. Ghost works without it, so a desktop that can't, or a user who doesn't
 /// want to, is told once and not asked again.
-pub fn watch_escape(app: str, hello: bool, w: Wires)
+pub fn watch_escape(app: str, hello: bool, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     let may = true
     while (try w.wanted.recv()) is .Ok(wish) {
         if !may || wish is .GiveBack { continue }
-        hold_escape(app, w, wish is .Take) catch {
+        hold_escape("$app.Cancel", w, wish is .Take) catch {
             desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("Escape: $what"),
             desktop.Refusal.Missing | desktop.Refusal.No => {
                 std.sys.Stdio.eprintln("Escape can't stop a dictation here")
                 may = false
             },
         }
-        // No more questions from here on.
-        if hello && wish is .Ask(key) { let _ = w.news.send(.Hello(key.clone())) }
+        if wish is .Ask(key) {
+            ask_to_type(app, lines, w)
+            // No more questions from here on.
+            if hello { let _ = w.news.send(.Hello(key.clone())) }
+        }
     }
+}
+
+/// Our helper writes in most apps. For the others Ghost has to type, and for that the desktop asks once.
+priv fn ask_to_type(app: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    if desktop.typing_is_settled() { return }
+    let _ = w.news.send(.Question)
+    desktop.ask_typing(app, lines) catch {
+        desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("typing: $what"),
+        desktop.Refusal.Missing | desktop.Refusal.No => std.sys.Stdio.eprintln("Ghost can't type here"),
+    }
+    let _ = w.news.send(.Answered)
 }
 
 /// Takes Escape, and unless `hold` gives it back at once.

@@ -32,7 +32,7 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
     defer Wires.release(move w)
     scope {
         let key = fork { watch_key(o.app, o.key, w)? }
-        let escape = fork { watch_escape("${o.app}.Cancel", o.hello, w) }
+        let escape = fork { watch_escape(o.app, o.hello, lines, w) }
         let ear = fork { listen_to(o.microphone, w) }
         let reader = fork { read(m, v, w) }
         let quiet = fork { keep_quiet(w) }

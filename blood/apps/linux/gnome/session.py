@@ -31,6 +31,11 @@ def portal(method, *args):
     return call(*where, method, *args)[0]
 
 
+def typing():
+    """Each time Ghost asked for a keyboard. The first is the question at the start."""
+    return [line for line in portal("Seen") if line.startswith("typing")]
+
+
 def press(name, down):
     return portal("Press", "(sb)", name, down)
 
@@ -75,6 +80,8 @@ check(
     portal("Seen"),
 )
 
+check("asks at the start if it may type", until(lambda: typing() == ["typing, token none"]))
+
 # GTK gives the first text to the wrong one of two windows that opened together, until each had the
 # keyboard once.
 focus("chat")
@@ -86,12 +93,18 @@ check(
     end,
     held(),
 )
-check("our helper wrote them", not any(s.startswith("typing") for s in portal("Seen")))
+check("our helper wrote them", typing() == ["typing, token none"], typing())
 print(f"     {took:.2f} s after the key was let go")
 check(
     "Escape is ours while dictating", "ghost-test.Cancel binds cancel to Escape" in portal("Seen")
 )
 check("and free again after", until(lambda: not press("cancel", True), 2))
+
+focus("text")
+end, _ = dictate(lambda: tell_fields("restless"))
+there = until(lambda: held()["text"].startswith("Many people"), 2)
+check("a field that announces itself again still gets the words", there, end, held())
+check("from our helper, not typed", len(typing()) == 1, typing())
 
 focus("password")
 check("the helper knows a password field", helper("Where")["text_input"]["sensitive"])
@@ -168,10 +181,10 @@ for n in (1, 2):
         held(),
     )
     print(f"     {took:.2f} s after the key was let go")
-asked = [s for s in portal("Seen") if s.startswith("typing")]
+asked = typing()
 check(
     "the permission to type is remembered in the keyring",
-    asked == ["typing, token none", "typing, token token-1"],
+    asked == ["typing, token none", "typing, token token-1", "typing, token token-2"],
     asked,
 )
 

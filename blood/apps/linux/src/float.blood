@@ -15,6 +15,9 @@ pub enum News {
     End { outcome: ghost.Outcome }
     /// The key works. In the desktop's words, such as "Press F9".
     Hello { key: str }
+    /// The desktop asks if we may type, in words nobody would connect with Ghost. Until it is answered.
+    Question
+    Answered
 }
 
 /// What to read in the bubble about it. Empty for nothing.
@@ -22,6 +25,7 @@ priv fn News.message(n: News) -> str {
     match n {
         .End(outcome) => outcome.message(),
         .Hello(key) => if key.is_empty() { "Ghost is ready" } else { "Ghost is ready. $key, hold it, and talk" },
+        .Question => "Ghost would like to type for you. In the window “Remote Desktop”, turn on “Allow Remote Interaction” and click Share",
         _ => "",
     }
 }
@@ -91,7 +95,8 @@ priv fn opens(s: News) -> bool {
     match s {
         .Mood(mood) => mood != .Resting,
         .Words(_) => false,
-        .End(_) | .Hello(_) => !s.message().is_empty(),
+        .End(_) | .Hello(_) | .Question => !s.message().is_empty(),
+        .Answered => false,
     }
 }
 
@@ -109,7 +114,9 @@ priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { x11.Error } {
     let o = overlay.Overlay.open(overlay.Options { title: "Ghost", width: look.WIDTH, height: look.HEIGHT })?
     defer overlay.Overlay.close(move o)
-    let at = spot(anchor(), o.screens()?)
+    // What isn't about the text at the cursor goes to the bottom of the screen, out of the way of the desktop's questions.
+    let near: Option<(i32, i32)> = if first is .Hello(_) | .Question { .None } else { anchor() }
+    let at = spot(near, o.screens()?)
     o.place(at.x.to_i16(), at.y.to_i16())?
     o.show()?
     let on = look.Canvas.new()
@@ -128,10 +135,11 @@ priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
                 .Mood(.Listening) if until > 0 => return .Some(news.clone()),
                 .Mood(next) => mood = next,
                 .Words(all) => if mood != .Resting { words = all.reveal().to_owned() },
-                .End(_) | .Hello(_) => if !news.message().is_empty() {
+                .End(_) | .Hello(_) | .Question => if !news.message().is_empty() {
                     words = news.message()
-                    until = std.sys.Clock.now() + TOLD
+                    until = std.sys.Clock.now() + (if news is .Question { desktop.QUESTION } else { TOLD })
                 },
+                .Answered => until = std.sys.Clock.now(),
             }
             told = match w.news.try_recv() { .Ok(more) => .Some(more), .Err(_) => .None }
         }

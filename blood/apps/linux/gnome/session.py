@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from gi.repository import Gio, GLib
+from gi.repository import GdkPixbuf, Gio, GLib
 
 here = Path(__file__).parent
 work = Path(sys.argv[1])
@@ -85,13 +85,16 @@ def tell_fields(name):
 
 def focus(name, helped=True):
     """Empties the fields and gives `name` the keyboard. Waits until the app and GNOME both know."""
-    tell_fields("clear")
-    tell_fields(name)
-    there = until(lambda: held().get("keyboard") == name and not any(texts().values()))
-    if helped:
-        there = there and until(lambda: helper("Where")["text_input"])
-    if not there:
-        check(f"the keyboard goes to {name}", False, held())
+    for _ in range(4):
+        tell_fields("clear")
+        tell_fields(name)
+        there = until(lambda: held().get("keyboard") == name and not any(texts().values()), 3)
+        if there and (not helped or until(lambda: helper("Where")["text_input"], 2)):
+            return
+        # After a quick change of windows GTK may forget to tell GNOME about the field. Click again.
+        tell_fields("password" if name == "text" else "text")
+        time.sleep(0.3)
+    check(f"the keyboard goes to {name}", False, held())
 
 
 def dictate(during=None):
@@ -135,6 +138,45 @@ call(MUTTER, keys, f"{MUTTER}.Session", "Start")
 def tap(code):
     for down in (True, False):
         call(MUTTER, keys, f"{MUTTER}.Session", "NotifyKeyboardKeycode", "(ub)", code, down)
+
+
+def paste():
+    """Ctrl+V, for real."""
+    session = f"{MUTTER}.Session"
+    for code, down in ((29, True), (47, True), (47, False), (29, False)):
+        call(MUTTER, keys, session, "NotifyKeyboardKeycode", "(ub)", code, down)
+
+
+def green_near(x, y):
+    """Takes a picture of the desktop, and counts the pixels in Ghost's green below a point."""
+    # GNOME takes pictures only for its own programs, so take the name of one.
+    name = "org.gnome.SettingsDaemon.MediaKeys"
+    Gio.bus_own_name_on_connection(bus, name, 0, None, None)
+    file = str(work / "bubble.png")
+    shots = (
+        "org.gnome.Shell.Screenshot",
+        "/org/gnome/Shell/Screenshot",
+        "org.gnome.Shell.Screenshot",
+    )
+    call(*shots, "Screenshot", "(bbs)", False, False, file)
+    image = GdkPixbuf.Pixbuf.new_from_file(file)
+    data, line, step = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
+    count = 0
+    for row in range(y, y + 100):
+        for column in range(max(x - 60, 0), x + 140):
+            at = row * line + column * step
+            red, green, blue = data[at : at + 3]
+            count += abs(red - 77) < 12 and abs(green - 255) < 12 and abs(blue - 184) < 12
+    return count
+
+
+def muted():
+    ask = ["pactl", "get-sink-mute", "speaker"]
+    return "yes" in subprocess.run(ask, capture_output=True, text=True, check=True).stdout
+
+
+def music():
+    return [line for line in portal("Seen") if line.startswith("player")]
 
 
 tap(42)  # The session has no keyboard before its first key: Shift.
@@ -183,9 +225,30 @@ check("the helper knows a password field", helper("Where")["text_input"]["sensit
 end, _ = dictate()
 check("a password field gets nothing", end == "Secret" and not any(texts().values()), end, held())
 
+seen = {}
+
+
+def look():
+    x, y, high = helper("Where")["caret"]
+    # Between two words the bars are low, so look a few times.
+    green = [green_near(x, y + high) for _ in range(4)]
+    seen.update(muted=muted(), music=music(), green=green)
+    press("cancel", True)
+
+
+plays = music().count("player: Play")
 focus("text")
-end, _ = dictate(lambda: press("cancel", True))
+end, _ = dictate(look)
 check("Escape drops it", end == "Cancelled" and not any(texts().values()), end, held())
+check("meanwhile the speaker was muted", seen["muted"])
+check("and isn't any more", until(lambda: not muted(), 2))
+check("the music was paused", seen["music"][-1:] == ["player: Pause"], seen)
+check("and plays on", until(lambda: music().count("player: Play") == plays + 1, 2), music())
+check(
+    "the bubble showed the voice, right below the cursor",
+    min(seen["green"]) > 50 and max(seen["green"]) > 150,
+    seen,
+)
 
 end, _ = dictate(lambda: tell_fields("password"))
 check(
@@ -199,10 +262,16 @@ focus("text")
 end, _ = dictate(lambda: tell_fields("chat"))
 check(
     "nor does another window",
-    not end.startswith("Written") and not any(texts().values()),
+    end.startswith("Copied") and not any(texts().values()),
     end,
     held(),
 )
+paste()
+there = until(lambda: held()["chat"].startswith("Many people"), 3)
+check("the words are on the clipboard", there, held())
+pasted = held()["chat"]
+paste()
+check("and can be pasted again", until(lambda: held()["chat"] == pasted * 2, 3), held())
 
 subprocess.run(["gnome-extensions", "disable", "ghost-desktop@heka.dev"], check=True)
 for n in (1, 2):

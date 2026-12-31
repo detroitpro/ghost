@@ -1,6 +1,6 @@
-/// The part of the X11 protocol an overlay needs: requests as bytes, replies as values. Nothing here
+/// The part of the X11 protocol that overlays and the clipboard need: requests as bytes, replies as values. Nothing here
 /// touches a socket, so all of it is tested without a display.
-namespace overlay.wire
+namespace x11.wire
 
 pub const COPY_FROM_PARENT: u32 = 0
 pub const ATOM_ATOM: u32 = 4
@@ -125,6 +125,30 @@ pub fn create_colormap(mut out: std.bytes.Bytes, id: u32, root: u32, visual: u32
     out.push_u32_le(visual)
 }
 
+/// Asks for the screens. `op` is what `query_extension("RANDR")` gave.
+pub fn get_monitors(mut out: std.bytes.Bytes, op: u8, root: u32) {
+    begin(mut out, op, 42, 3)
+    out.push_u32_le(root)
+    out.push_u32_le(1)
+}
+
+/// Where each screen is on the desktop. The main one comes first.
+pub fn monitors(reply: [u8]) -> Vec<Place> fails { Bad } {
+    if reply.len() < 32 { fail Bad { what: "short packet" } }
+    let all: Vec<Place> = []
+    let others: Vec<Place> = []
+    let at: u64 = 32
+    for _ in 0..std.bytes.load_u32_le(reply, 12) {
+        if reply.len() < at + 24 { fail Bad { what: "short screen" } }
+        let place = Place { x: std.bytes.load_u16_le(reply, at + 8).to_i16(), y: std.bytes.load_u16_le(reply, at + 10).to_i16(),
+            width: std.bytes.load_u16_le(reply, at + 12), height: std.bytes.load_u16_le(reply, at + 14) }
+        if reply[at + 4] != 0 { all.push(place) } else { others.push(place) }
+        at += 24 + std.bytes.load_u16_le(reply, at + 6).to_u64() * 4
+    }
+    all.append_move(move others)
+    all
+}
+
 @derive(Copy, Eq, Show)
 pub struct Place { pub x: i16, pub y: i16, pub width: u16, pub height: u16 }
 
@@ -225,6 +249,64 @@ pub fn set_input_shape(mut out: std.bytes.Bytes, shape_op: u8, window: u32, area
     out.push_u32_le(window)
     out.push_u32_le(0)
     for a in areas { push_place(mut out, a) }
+}
+
+/// A window that is never seen, for programs that only talk.
+pub fn create_unseen_window(mut out: std.bytes.Bytes, id: u32, root: u32) {
+    begin(mut out, 1, 0, 8)
+    out.push_u32_le(id)
+    out.push_u32_le(root)
+    push_place(mut out, Place { x: -1, y: -1, width: 1, height: 1 })
+    out.push_u16_le(0)
+    // Input only: it has no pixels.
+    out.push_u16_le(2)
+    out.push_u32_le(COPY_FROM_PARENT)
+    out.push_u32_le(0)
+}
+
+/// Makes `window` the one to ask for a selection, such as the clipboard.
+pub fn set_selection_owner(mut out: std.bytes.Bytes, window: u32, selection: u32) {
+    begin(mut out, 22, 0, 4)
+    out.push_u32_le(window)
+    out.push_u32_le(selection)
+    out.push_u32_le(0)
+}
+
+pub fn get_selection_owner(mut out: std.bytes.Bytes, selection: u32) {
+    begin(mut out, 23, 0, 2)
+    out.push_u32_le(selection)
+}
+
+/// Someone else has the selection now.
+pub const SELECTION_CLEAR: u8 = 29
+/// Someone wants what is in the selection.
+pub const SELECTION_REQUEST: u8 = 30
+
+@derive(Copy, Eq, Show)
+pub struct Wanted { pub time: u32, pub requestor: u32, pub selection: u32, pub target: u32, pub property: u32 }
+
+/// Reads a `SELECTION_REQUEST`.
+pub fn wanted(event: [u8]) -> Wanted fails { Bad } {
+    if event.len() < 32 { fail Bad { what: "short packet" } }
+    let target = std.bytes.load_u32_le(event, 20)
+    let property = std.bytes.load_u32_le(event, 24)
+    // Very old programs leave the property out and mean the target.
+    Wanted { time: std.bytes.load_u32_le(event, 4), requestor: std.bytes.load_u32_le(event, 12),
+        selection: std.bytes.load_u32_le(event, 16), target, property: if property == 0 { target } else { property } }
+}
+
+/// Tells who asked that it is there, or with `given` false that they can't have it.
+pub fn answer_wanted(mut out: std.bytes.Bytes, w: Wanted, given: bool) {
+    begin(mut out, 25, 0, 11)
+    out.push_u32_le(w.requestor)
+    out.push_u32_le(0)
+    out.push_u32_le(31)
+    out.push_u32_le(w.time)
+    out.push_u32_le(w.requestor)
+    out.push_u32_le(w.selection)
+    out.push_u32_le(w.target)
+    out.push_u32_le(if given { w.property } else { 0 })
+    for _ in 0..2 { out.push_u32_le(0) }
 }
 
 /// What a 32-byte packet from the server is. A reply says how many more bytes follow it.

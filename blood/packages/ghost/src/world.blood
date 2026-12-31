@@ -66,8 +66,9 @@ pub service Desk {
     /// Types letter by letter, wherever the keyboard is by then.
     fn type(words: Words) fails { Trouble };
     fn close_keys();
-    fn copy(words: Words) fails { Trouble };
 }
+
+pub service Clipboard { fn copy(words: Words) fails { Trouble }; }
 
 /// Other sound on this computer, quiet while someone dictates.
 pub service Room { fn hush(); fn unhush(); }

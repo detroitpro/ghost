@@ -1,0 +1,80 @@
+/// The bubble as pixels. Pure, so a test can look at it.
+namespace look
+
+pub const WIDTH: u16 = 132
+pub const HEIGHT: u16 = 56
+priv const EDGE: f32 = 12.0
+priv const BARS: [f32; 5] = [0.55, 0.85, 1.0, 0.78, 0.5]
+
+@derive(Copy)
+pub struct Light { pub r: f32, pub g: f32, pub b: f32 }
+
+/// Ghost's colours: listening is #4dffb8, writing is #a98bff.
+pub const GREEN: Light = Light { r: 0.302, g: 1.0, b: 0.722 }
+pub const VIOLET: Light = Light { r: 0.663, g: 0.545, b: 1.0 }
+
+@derive(Copy)
+pub enum Shape {
+    /// Bars as high as the voice is loud, from 0 to 1.
+    Voice { level: f32 }
+    /// Dots that take turns, while Ghost works.
+    Busy
+}
+
+/// How far `x`, `y` lies inside a pill of `w` by `h` with its corner at `left`, `top`. Negative outside.
+priv fn depth(x: f32, y: f32, left: f32, top: f32, w: f32, h: f32) -> f32 {
+    let r = std.f32.min(w, h) / 2.0
+    let dx = std.f32.max(std.f32.abs(x - left - w / 2.0) - (w / 2.0 - r), 0.0)
+    let dy = std.f32.max(std.f32.abs(y - top - h / 2.0) - (h / 2.0 - r), 0.0)
+    r - std.f32.sqrt(dx * dx + dy * dy)
+}
+
+/// How much of the pixel at `x`, `y` lies inside that pill.
+priv fn inside(x: f32, y: f32, left: f32, top: f32, w: f32, h: f32) -> f32 {
+    std.f32.clamp(depth(x, y, left, top, w, h) + 0.5, 0.0, 1.0)
+}
+
+priv fn byte(v: f32) -> u8 { std.f32.clamp(v * 255.0 + 0.5, 0.0, 255.0).to_u8() }
+
+/// The height of each bar or dot at time `t`.
+priv fn heights(shape: Shape, t: f32) -> [f32; 5] {
+    let out: [f32; 5] = [0.0; 5]
+    for i in 0..5u64 {
+        out[i] = match shape {
+            .Voice(level) => 5.0 + 17.0 * std.f32.clamp(level * BARS[i], 0.0, 1.0),
+            .Busy => 5.0 + 4.0 * std.f32.max(std.f32.sin(t * 6.0 - i.to_f32() * 0.8), 0.0),
+        }
+    }
+    out
+}
+
+/// One picture at time `t` in seconds, `there` of it (0 to 1): a dark pill, a soft glow around it, and what Ghost is doing.
+pub fn frame(shape: Shape, colour: Light, t: f32, there: f32, mut out: std.bytes.Bytes) {
+    out.clear()
+    let w = WIDTH.to_f32() - EDGE * 2.0
+    let h = HEIGHT.to_f32() - EDGE * 2.0
+    let tall = heights(shape, t)
+    let first = WIDTH.to_f32() / 2.0 - 5.0 * 9.0 / 2.0 + 2.0
+    for yi in 0..HEIGHT {
+        for xi in 0..WIDTH {
+            let x = xi.to_f32() + 0.5
+            let y = yi.to_f32() + 0.5
+            let pill = inside(x, y, EDGE, EDGE, w, h)
+            // Strongest at the edge, and gone where the picture ends.
+            let near = std.f32.clamp(1.0 + depth(x, y, EDGE, EDGE, w, h) / EDGE, 0.0, 1.0)
+            let glow = near * near * (1.0 - pill) * 0.45
+            let bar: f32 = 0.0
+            for i in 0..5u64 {
+                bar = std.f32.max(bar, inside(x, y, first + i.to_f32() * 9.0, HEIGHT.to_f32() / 2.0 - tall[i] / 2.0, 5.0, tall[i]))
+            }
+            // The colour over Ghost's night ground, #05060a.
+            let light = bar * pill
+            let dark = pill * (1.0 - light)
+            let a = (dark * 0.94 + light + glow) * there
+            out.push_byte(byte(std.f32.min((dark * 0.039 + (light + glow) * colour.b) * there, a)))
+            out.push_byte(byte(std.f32.min((dark * 0.024 + (light + glow) * colour.g) * there, a)))
+            out.push_byte(byte(std.f32.min((dark * 0.02 + (light + glow) * colour.r) * there, a)))
+            out.push_byte(byte(a))
+        }
+    }
+}

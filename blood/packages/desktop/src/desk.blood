@@ -79,7 +79,6 @@ pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
         }
     }
     fn close_keys() { lines.with_mutex { mut l => if l.keys.take() is .Some(k) { l.portal.end(k.session) } } }
-    fn copy(_words: ghost.Words) fails { ghost.Trouble } { fail .CannotCopy }
 }
 
 /// What came back, and a note when the line itself is broken.

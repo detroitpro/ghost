@@ -11,7 +11,8 @@ if [[ -z ${WORK:-} ]]; then
   (cd "$here/../.." && blood build --release linux.main -o "$WORK/ghost")
   mkdir -m 700 "$WORK/run" "$WORK/home"
   # A home of its own, or the keyring that Ghost asks for would open the real one's files.
-  unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME PULSE_SERVER PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
+  # And no screen: the bubble and the clipboard would be the real ones.
+  unset DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME PULSE_SERVER PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
   GIO_USE_VFS=local XDG_RUNTIME_DIR="$WORK/run" HOME="$WORK/home" exec dbus-run-session -- "$0"
 fi
 work=$WORK
@@ -19,6 +20,9 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
 # shellcheck source=../../tools/own-sound.sh
 . "$here/../../tools/own-sound.sh"
+# Ghost mutes the speaker while it listens. The made-up microphone must not hang on that one.
+pactl load-module module-null-sink sink_name=speaker >/dev/null
+pactl set-default-sink speaker
 python3 "$here/gnome/portal.py" alone >"$work/portal.log" &
 pids+=("${sound_pids[@]}" $!)
 portal() {
@@ -30,9 +34,16 @@ heard() { # Waits until Ghost says it.
   echo "FAIL Ghost never said $1:"; cat "$work/ghost.log"; exit 1
 }
 for _ in $(seq 50); do grep -q ready "$work/portal.log" && break; sleep 0.1; done
-"$work/ghost" --model "$models/en-ru-uk.tzf" --voice "$models/silero_vad.onnx" --app ghost-test 2>"$work/ghost.log" &
-ghost=$!
-pids+=("$ghost")
+start() {
+  "$work/ghost" --model "$models/en-ru-uk.tzf" --voice "$models/silero_vad.onnx" --app ghost-test 2>"$work/ghost.log" &
+  ghost=$!
+  pids+=("$ghost")
+}
+muted() { # yes or no: waits until the speaker is
+  for _ in $(seq 50); do [[ $(pactl get-sink-mute speaker) == *"$1" ]] && return; sleep 0.1; done
+  echo "FAIL the speaker never was muted: $1"; exit 1
+}
+start
 for _ in $(seq 50); do [[ $(portal Seen) == *"binds dictate"* ]] && break; sleep 0.1; done
 portal Press dictate true >/dev/null
 heard Listening
@@ -43,3 +54,15 @@ typed=$(portal Typed)
 awk '/VmHWM/ { printf "     %d MB of memory at most\n", $2 / 1024 }' "/proc/$ghost/status"
 want="Many people don't think about them as dinosaurs because they have feathers and can fly."
 if [[ $typed == *"$want"* ]]; then echo "ok   $typed"; else echo "FAIL $typed"; exit 1; fi
+muted no
+echo "ok   the speaker has its sound back"
+heard "no bubble"
+echo "ok   without a screen there is no bubble, and dictation works all the same"
+portal Press dictate true >/dev/null
+muted yes
+kill -9 "$ghost"
+wait "$ghost" 2>/dev/null || true
+muted yes
+start
+muted no
+echo "ok   it gets its sound back after Ghost died while it was muted, too"

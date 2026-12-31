@@ -1,0 +1,116 @@
+/// The bubble: a small pill next to the text cursor that shows Ghost is listening, or at work.
+namespace linux
+
+priv const MARGIN: i32 = 12
+priv const FRAME: u64 = 33 * MS
+priv const FADE: f32 = 0.14
+
+/// Where the bubble goes: below the anchor, or above when there is no room, and always on one screen. The words grow to the
+/// right of the cursor, so on the right half of a screen it hangs to the left.
+pub fn spot(anchor: Option<(i32, i32)>, screens: [x11.wire.Place], width: i32, height: i32) -> (i32, i32) {
+    if screens.is_empty() { return (MARGIN, MARGIN) }
+    let on = screens[0]
+    let found = false
+    if anchor is .Some((x, y)) {
+        for s in screens {
+            let (left, top) = (s.x.to_i32(), s.y.to_i32())
+            if x >= left && x < left + s.width.to_i32() && y >= top && y < top + s.height.to_i32() {
+                on = s
+                found = true
+            }
+        }
+    }
+    let (left, top) = (on.x.to_i32(), on.y.to_i32())
+    let (right, bottom) = (left + on.width.to_i32(), top + on.height.to_i32())
+    let (x, y) = if anchor is .Some(at) && found { at } else { ((left + right) / 2, bottom - height - MARGIN * 2) }
+    let hangs_left = found && x > (left + right) / 2
+    let at_x = if !found { x - width / 2 } else if hangs_left { x - width + 23 } else { x - 23 }
+    let below = y + MARGIN
+    let at_y = if found && below + height + MARGIN > bottom { y - 36 - height } else { below }
+    (std.num.clamp(at_x, left + MARGIN, right - width - MARGIN), std.num.clamp(at_y, top + MARGIN, bottom - height - MARGIN))
+}
+
+/// How loud a voice looks, from 0 to 1, next to the loudest moment so far. So a weak microphone moves the bars as much as a
+/// strong one. Below `HUSH` it is only the noise of the microphone itself.
+priv fn level(loudest: u32, most: u32) -> f32 {
+    let below = 20.0 * std.f32.log10(std.num.max(loudest, 1).to_f32() / std.num.max(most, HUSH).to_f32())
+    std.f32.clamp(1.0 + below / 30.0, 0.0, 1.0)
+}
+
+priv const HUSH: u32 = 60
+
+pub fn float(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    while (try w.moods.recv()) is .Ok(mood) {
+        if mood is .Resting { continue }
+        // Dictation goes on without a bubble.
+        show(mood, w) catch { e => std.sys.Stdio.eprintln("no bubble: $e") }
+    }
+}
+
+priv fn anchor() -> Option<(i32, i32)> needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        desktop.now(mut b)?
+    }
+    if now is .Ok(.Some(n)) { n.anchor() } else { .None }
+}
+
+/// Shows it from here until Ghost rests.
+priv fn show(first: ghost.Mood, w: Wires)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { x11.Error } {
+    let o = overlay.Overlay.open(overlay.Options { title: "Ghost", width: look.WIDTH, height: look.HEIGHT })?
+    defer overlay.Overlay.close(move o)
+    let screens = o.screens()?
+    let (x, y) = spot(anchor(), screens, look.WIDTH.to_i32(), look.HEIGHT.to_i32())
+    o.place(x.to_i16(), y.to_i16())?
+    o.show()?
+    let mood = first
+    let pixels = std.bytes.Bytes.new()
+    let begin = std.sys.Clock.now()
+    let loud: f32 = 0.0
+    let most: u32 = 0
+    let there: f32 = 0.0
+    loop {
+        while w.moods.try_recv() is .Ok(next) { mood = next }
+        let resting = mood is .Resting || w.moods.is_closed()
+        there = std.f32.clamp(there + (if resting { -0.033 } else { 0.033 }) / FADE, 0.0, 1.0)
+        if resting && there == 0.0 { return }
+        let now = w.loud.with { l => l.load(.Relaxed) }
+        most = std.num.max(most, now)
+        let heard = level(now, most)
+        loud += (heard - loud) * (if heard > loud { 0.5 } else { 0.22 })
+        let t = ((std.sys.Clock.now() - begin) / MS).to_f32() / 1000.0
+        if mood is .Listening { look.frame(.Voice(loud), look.GREEN, t, there, mut pixels) } else {
+            look.frame(.Busy, look.VIOLET, t, there, mut pixels)
+        }
+        o.draw(pixels.view_of())?
+        o.sync()?
+        std.tasks.sleep(std.time.Duration { ns: FRAME.to_i64() }) catch { std.tasks.Cancelled => return }
+    }
+}
+
+pub layer Bubble(w: Wires): ghost.Face needs { std.sys.Stdio } {
+    fn show(mood: ghost.Mood) {
+        std.sys.Stdio.eprintln("$mood")
+        let _ = w.moods.send(mood)
+    }
+}
+
+test "a weak microphone moves the bars as much as a strong one, and silence doesn't" {
+    assert level(20_000, 20_000) == 1.0 && level(100, 100) == 1.0
+    assert level(2_000, 20_000) > 0.3 && level(2_000, 20_000) < 0.4
+    assert level(10, 100) == level(2_000, 20_000)
+    assert level(1, 1) == 0.0 && level(0, 20_000) == 0.0
+}
+
+test "the bubble sits by the cursor and stays on its screen" {
+    let screens = [x11.wire.Place { x: 0, y: 0, width: 1920, height: 1080 }, x11.wire.Place { x: 1920, y: 0, width: 1280, height: 720 }]
+    assert spot(.Some((400, 300)), screens, 132, 56) == (377, 312)
+    assert spot(.Some((1500, 300)), screens, 132, 56) == (1391, 312)
+    assert spot(.Some((400, 1060)), screens, 132, 56) == (377, 968)
+    assert spot(.Some((1921, 10)), screens, 132, 56) == (1932, 22)
+    assert spot(.None, screens, 132, 56) == (894, 1012)
+    assert spot(.Some((9000, 10)), screens, 132, 56) == (894, 1012)
+    assert spot(.Some((5, 5)), [], 132, 56) == (12, 12)
+}

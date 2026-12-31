@@ -15,16 +15,8 @@ pub struct Options {
     app: str,
 }
 
-/// Not there yet: other sound stays on, nothing is kept, and there is no bubble.
-priv layer Plain: ghost.Room, ghost.Memory {
-    fn hush() {}
-    fn unhush() {}
-    fn keep(_words: ghost.Words, _app: str) {}
-}
-
-priv layer Lines: ghost.Face needs { std.sys.Stdio } {
-    fn show(mood: ghost.Mood) { std.sys.Stdio.eprintln("$mood") }
-}
+/// Not there yet: nothing is kept.
+priv layer Forget: ghost.Memory { fn keep(_words: ghost.Words, _app: str) {} }
 
 /// Dictation after dictation, until the desktop goes away or takes the key back. Says why it stopped.
 priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
@@ -34,40 +26,30 @@ priv fn serve(o: Options, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
     defer std.sync.Shared.release_mutex_with(move lines) { move l => desktop.Lines.close(move l) }
     let screen = std.sync.Shared.new_mutex<desktop.Screen>(desktop.Screen.open())
     defer std.sync.Shared.release_mutex_with(move screen) { move s => desktop.Screen.close(move s) }
-    let finger = std.sync.Shared.new_mutex<ghost.Finger>(ghost.Finger.new())
-    defer std.sync.Shared.release_mutex(move finger)
-    let presses: std.sync.Channel<ghost.Press> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move presses)
-    let wanted: std.sync.Channel<bool> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move wanted)
-    let orders: std.sync.Channel<Order> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move orders)
-    let says: std.sync.Channel<Microphone> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move says)
-    let sounds: std.sync.Channel<Sound> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move sounds)
-    let words: std.sync.Channel<ghost.Words> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move words)
-    let escaped = std.sync.Shared.new_atomic<bool>(false)
-    defer std.sync.Shared.release_atomic(move escaped)
+    let w = Wires.new()
+    defer Wires.release(move w)
     scope {
-        let key = fork { watch_key(o.app, o.key, presses)? }
-        let escape = fork { watch_escape("${o.app}.Cancel", wanted, escaped) }
-        let ear = fork { listen_to(o.microphone, orders, says, sounds) }
-        let reader = fork { read(m, v, sounds, words) }
-        provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(presses, finger), Cancel(wanted, escaped),
-            Ear(orders, says, words), Plain, Lines } {
+        let key = fork { watch_key(o.app, o.key, w)? }
+        let escape = fork { watch_escape("${o.app}.Cancel", w) }
+        let ear = fork { listen_to(o.microphone, w) }
+        let reader = fork { read(m, v, w) }
+        let quiet = fork { keep_quiet(w) }
+        let paper = fork { keep_clipboard(w) }
+        let float = fork { float(w) }
+        provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(w), Cancel(w), Ear(w), Quiet(w), Paper(w), Bubble(w), Forget } {
             loop {
                 let outcome = ghost.once()
                 std.sys.Stdio.eprintln("$outcome")
                 if outcome == .Failed(.NoKey) || lines.with_mutex({ l => l.broken }) { break }
             }
         }
-        orders.close()
-        wanted.close()
+        w.hang_up()
         std.tasks.Task.cancel(move escape)
+        std.tasks.Task.cancel(move paper)
         std.tasks.Task.join_ok(move ear)
         std.tasks.Task.join_ok(move reader)
+        std.tasks.Task.join_ok(move quiet)
+        std.tasks.Task.join_ok(move float)
         if std.tasks.Task.is_finished(key) {
             match std.tasks.Task.join(move key) {
                 .Ok(_) => .Broken("the key stopped"),

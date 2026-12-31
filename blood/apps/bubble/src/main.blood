@@ -11,19 +11,19 @@ priv fn number(i: u64, fallback: i64) -> i64 needs { std.sys.Env } {
 priv const FRAME_NS: u64 = 16_666_667
 
 priv fn show() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.Stdio }
-    fails { overlay.Error, std.sys.IoError } {
+    fails { x11.Error, std.sys.IoError } {
     let x = number(0, 40)
     let y = number(1, 40)
     let seconds = number(2, 4).to_u64()
     let dx = number(3, 0)
-    let o = overlay.Overlay.open(overlay.Options { title: "Ghost bubble", width: bubble.paint.WIDTH,
-        height: bubble.paint.HEIGHT })?
+    let o = overlay.Overlay.open(overlay.Options { title: "Ghost bubble", width: look.WIDTH,
+        height: look.HEIGHT })?
     defer overlay.Overlay.close(move o)
     let pixels = std.bytes.Bytes.new()
-    bubble.paint.frame(0.0, mut pixels)
+    look.frame(.Voice(0.0), look.GREEN, 0.0, 1.0, mut pixels)
     o.place(x.to_i16(), y.to_i16())?
     if (std.os.args().get_cloned(4) ?? "") == "solid" {
-        o.take_clicks([overlay.wire.Place { x: 0, y: 0, width: bubble.paint.WIDTH, height: bubble.paint.HEIGHT }])?
+        o.take_clicks([x11.wire.Place { x: 0, y: 0, width: look.WIDTH, height: look.HEIGHT }])?
     }
     o.show()?
     o.draw(pixels.view_of())?
@@ -37,7 +37,8 @@ priv fn show() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.s
         let gone = begin - start
         if gone >= seconds * 1_000_000_000 { break }
         if dx != 0 { o.place((x + dx * gone.to_i64() / (seconds.to_i64() * 1_000_000_000)).to_i16(), y.to_i16())? }
-        bubble.paint.frame((gone / 1_000_000).to_f32() / 1000.0, mut pixels)
+        let t = (gone / 1_000_000).to_f32() / 1000.0
+        look.frame(.Voice(std.f32.abs(std.f32.sin(t * 5.0))), look.GREEN, t, 1.0, mut pixels)
         o.draw(pixels.view_of())?
         o.sync()?
         frames += 1
@@ -51,13 +52,13 @@ priv fn show() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.s
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         show() catch {
-            overlay.Error.NoDisplay => { std.sys.Stdio.eprintln("bubble: no X display on this computer")
+            x11.Error.NoDisplay => { std.sys.Stdio.eprintln("bubble: no X display on this computer")
                 return 1 },
-            overlay.Error.Missing { what } => { std.sys.Stdio.eprintln("bubble: this desktop has no $what")
+            x11.Error.Missing { what } => { std.sys.Stdio.eprintln("bubble: this desktop has no $what")
                 return 1 },
-            overlay.Error.Refused { error } => { std.sys.Stdio.eprintln("bubble: the X server refused request ${error.major}.${error.minor}, code ${error.code}")
+            x11.Error.Refused { error } => { std.sys.Stdio.eprintln("bubble: the X server refused request ${error.major}.${error.minor}, code ${error.code}")
                 return 1 },
-            overlay.Error.Broken { what } => { std.sys.Stdio.eprintln("bubble: $what")
+            x11.Error.Broken { what } => { std.sys.Stdio.eprintln("bubble: $what")
                 return 1 },
             std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("bubble: $kind")
                 return 1 },

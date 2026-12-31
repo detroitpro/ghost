@@ -1,8 +1,9 @@
 """Stands in for the desktop's portal, which asks the user in windows no test can click.
 
 It says yes to everything, types through GNOME for real, and presses shortcuts when the test says
-so. With `alone` as its argument there is no GNOME, and it keeps what was typed. Written from the
-portal's own documentation and from what GNOME 50 did with the Rust version.
+so. With `alone` as its argument there is no GNOME, and it keeps what was typed. It is a music
+player too. Written from the portal's own documentation and from what GNOME 50 did with the Rust
+version.
 """
 
 import sys
@@ -35,6 +36,8 @@ NODE = Gio.DBusNodeInfo.new_for_xml(f"""<node>
 </method>
 </interface>
 <interface name="{PORTAL}.Session"><method name="Close"/></interface>
+<interface name="org.mpris.MediaPlayer2.Player"><method name="Pause"/><method name="Play"/>
+<property name="PlaybackStatus" type="s" access="read"/></interface>
 <interface name="dev.ghost.Test">
 <method name="Press">{TEXT}<arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="Seen"><arg type="as" direction="out"/></method>
@@ -46,6 +49,7 @@ apps, bound, seen = {}, {}, []
 mutter = None
 alone = "alone" in sys.argv
 typed = []
+player = {"PlaybackStatus": "Playing"}
 
 
 def session(sender, options):
@@ -83,6 +87,10 @@ def on_call(_bus, sender, path, interface, member, body, answer):
         return answer.return_value(GLib.Variant("(b)", (False,)))
     if member == "Seen":
         return answer.return_value(GLib.Variant("(as)", (seen,)))
+    if member in ("Pause", "Play"):
+        player["PlaybackStatus"] = "Playing" if member == "Play" else "Paused"
+        seen.append(f"player: {member}")
+        return answer.return_value(None)
     if member == "Typed":
         return answer.return_value(GLib.Variant("(s)", ("".join(typed),)))
     if member == "Close":
@@ -122,8 +130,12 @@ def on_call(_bus, sender, path, interface, member, body, answer):
 # GLib before 2.84 only has the old name.
 register = getattr(bus, "register_object_with_closures2", bus.register_object)
 for one in NODE.interfaces:
-    if one.name != f"{PORTAL}.Session":
+    if "mpris" in one.name:
+        value = lambda *args: GLib.Variant("s", player[args[4]])  # noqa: E731
+        register("/org/mpris/MediaPlayer2", one, on_call, value, None)
+    elif one.name != f"{PORTAL}.Session":
         register(PATH, one, on_call, None, None)
+Gio.bus_own_name_on_connection(bus, "org.mpris.MediaPlayer2.test", 0, None, None)
 Gio.bus_own_name_on_connection(
     bus, f"{PORTAL}.Desktop", 0, lambda *_: print("ready", flush=True), None
 )

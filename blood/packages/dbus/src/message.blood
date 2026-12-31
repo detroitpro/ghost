@@ -1,0 +1,120 @@
+/// Whole D-Bus messages, to and from bytes.
+namespace dbus
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Call, Return, Error, Signal }
+
+@derive(Eq, Show)
+pub struct Message {
+    pub kind: Kind
+    /// The number the sender gave it.
+    pub serial: u32 = 0
+    /// For an answer: the number of the call it answers.
+    pub reply_to: u32 = 0
+    pub no_reply: bool = false
+    pub path: str = ""
+    pub interface: str = ""
+    pub member: str = ""
+    pub error: str = ""
+    pub destination: str = ""
+    pub sender: str = ""
+    pub body: Vec<Value> = []
+}
+
+/// The largest message taken in. D-Bus allows 128 MB; nothing a desktop program asks for comes close,
+/// and values take several times the room of their bytes.
+pub const MAX_MESSAGE: u64 = 16_777_216
+
+/// The bytes needed to know how long a message is.
+pub const HEAD: u64 = 16
+
+/// How long the whole message is, from its first 16 bytes.
+pub fn full_length(head: [u8]) -> u64 fails { Bad } {
+    if head.len() < HEAD { fail Bad { what: "a message that stops early" } }
+    let big = match head[0] {
+        'l' => false,
+        'B' => true,
+        _ => fail Bad { what: "a message without a byte order" },
+    }
+    if head[3] != 1 { fail Bad { what: "another version of D-Bus" } }
+    let body = (if big { std.bytes.load_u32_be(head, 4) } else { std.bytes.load_u32_le(head, 4) }).to_u64()
+    let fields = (if big { std.bytes.load_u32_be(head, 12) } else { std.bytes.load_u32_le(head, 12) }).to_u64()
+    let total = HEAD + (fields + 7) / 8 * 8 + body
+    if total > MAX_MESSAGE { fail Bad { what: "a message that is too large" } }
+    total
+}
+
+pub fn decode(data: [u8]) -> Message fails { Bad } {
+    if full_length(data)? != data.len() { fail Bad { what: "a message of the wrong length" } }
+    let r = Reader { at: 1, big: data[0] == 'B' }
+    let kind = match data[1] {
+        1 => Kind.Call,
+        2 => Kind.Return,
+        3 => Kind.Error,
+        4 => Kind.Signal,
+        _ => fail Bad { what: "an unknown kind of message" },
+    }
+    r.at = 8
+    let .U32(serial) = r.read(data, "u")? else { fail Bad { what: "no serial" } }
+    if serial == 0 { fail Bad { what: "a message numbered 0" } }
+    let m = Message { kind, serial, no_reply: data[2] & 1 == 1 }
+    let sig = ""
+    let .Array(fields) = r.read(data, "a(yv)")? else { fail Bad { what: "no header" } }
+    for f in fields.items {
+        let .Struct(pair) = f else { fail Bad { what: "a header field that is not a pair" } }
+        let .Byte(code) = pair.items[0] else { fail Bad { what: "a header field without a code" } }
+        match (code, pair.items[1].plain()) {
+            (1, .Path(v)) => m.path = v.clone(),
+            (2, .Str(v)) => m.interface = v.clone(),
+            (3, .Str(v)) => m.member = v.clone(),
+            (4, .Str(v)) => m.error = v.clone(),
+            (5, .U32(v)) => m.reply_to = v,
+            (6, .Str(v)) => m.destination = v.clone(),
+            (7, .Str(v)) => m.sender = v.clone(),
+            (8, .Signature(v)) => sig = v.clone(),
+            (9, .U32(n)) if n > 0 => fail Bad { what: "a message with open files, which this package can't take" },
+            (c, _) if c >= 1 && c <= 9 => fail Bad { what: "a header field of the wrong type" },
+            _ => {},
+        }
+    }
+    r.align(data, 8)?
+    for s in split(sig)? { m.body.push(r.read(data, s)?) }
+    if r.at != data.len() { fail Bad { what: "more bytes than the signature says" } }
+    let complete = match kind {
+        .Call => !m.path.is_empty() && !m.member.is_empty(),
+        .Signal => !m.path.is_empty() && !m.member.is_empty() && !m.interface.is_empty(),
+        .Return => m.reply_to != 0,
+        .Error => m.reply_to != 0 && !m.error.is_empty(),
+    }
+    if !complete { fail Bad { what: "a message without a header field it needs" } }
+    m
+}
+
+priv fn field(code: u8, move v: Value) -> Value { structure([.Byte(code), variant(move v)]) }
+
+pub fn encode(m: Message) -> std.bytes.Bytes fails { Bad } {
+    let sig = signature_of(m.body)
+    if sig.len() > 255 { fail Bad { what: "a signature that is too long" } }
+    let body = std.bytes.Bytes.new()
+    for v in m.body { write(mut body, v) }
+    let fields: Vec<Value> = []
+    if !m.path.is_empty() { fields.push(field(1, .Path(m.path.clone()))) }
+    if !m.interface.is_empty() { fields.push(field(2, text(m.interface))) }
+    if !m.member.is_empty() { fields.push(field(3, text(m.member))) }
+    if !m.error.is_empty() { fields.push(field(4, text(m.error))) }
+    if m.reply_to != 0 { fields.push(field(5, .U32(m.reply_to))) }
+    if !m.destination.is_empty() { fields.push(field(6, text(m.destination))) }
+    if !sig.is_empty() { fields.push(field(8, .Signature(move sig))) }
+    let out = std.bytes.Bytes.with_capacity(128 + body.len())
+    out.push_byte('l')
+    out.push_byte(match m.kind { .Call => 1, .Return => 2, .Error => 3, .Signal => 4 })
+    out.push_byte(if m.no_reply { 1 } else { 0 })
+    out.push_byte(1)
+    out.push_u32_le(body.len().to_u32())
+    out.push_u32_le(m.serial)
+    write(mut out, .Array(List { of: "(yv)", items: move fields }))
+    pad_to(mut out, 8)
+    out.push_bytes(body.view_of())
+    if out.len() > MAX_MESSAGE { fail Bad { what: "a message that is too large" } }
+    out
+}

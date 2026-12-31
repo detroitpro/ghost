@@ -1,0 +1,7 @@
+/// Talks to GLib over a private bus, both ways. `test.sh` runs it.
+Package {
+    name: "dbus_try"
+    entry: "dbus_try.main"
+    caps: [.Clock, .Env, .Net, .Stdio]
+    deps: [Dep { name: "dbus", caps: [.Clock, .Env, .Net] }]
+}

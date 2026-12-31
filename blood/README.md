@@ -9,7 +9,10 @@ New features wait until then.
 | Folder | What it is |
 |---|---|
 | `packages/overlay` | A see-through window that floats above the others and lets clicks through. For any program |
+| `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `apps/bubble` | A first try of Ghost's floating bubble on top of `overlay` |
+| `apps/desk` | Says what this desktop offers Ghost: shortcut, typing, pictures, tray and so on |
+| `apps/dbus_try` | Tries `dbus` against GLib |
 
 ## Work on it
 
@@ -21,15 +24,18 @@ cd blood
 blood check && blood test && blood lint
 blood run bubble.main -- 300 300 5      # shows the bubble at 300, 300 for 5 seconds
 apps/bubble/gnome/test.sh               # tries it in a GNOME session nobody sees
+blood run desk.main                     # what this desktop offers
+apps/dbus_try/test.sh                   # tries `dbus` against GLib, on a bus of its own
 ```
 
-CI runs the first line. The GNOME test needs GNOME Shell, so run it yourself after changing `overlay`.
+CI runs the first line and the D-Bus test. The GNOME test needs GNOME Shell, so run it yourself after changing
+`overlay`.
 
 ## Rules
 
 - **Each package lists what it may touch** (`caps` in `package.blood`). Only the packages for Tidy and for
-  downloading models will get to the internet. `overlay` has network access because its socket to the
-  display counts as one.
+  downloading models will get to the internet. `overlay` and `dbus` have network access because a socket
+  on this computer counts as one.
 - **What Ghost does better than others stays, and gets a test:** text goes straight to the cursor, the
   shortcut comes from the desktop, password fields are refused, sound is never written to disk.
 

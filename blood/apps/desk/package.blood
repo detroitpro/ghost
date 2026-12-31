@@ -1,0 +1,7 @@
+/// Says what this desktop offers Ghost: the first use of `dbus`.
+Package {
+    name: "desk"
+    entry: "desk.main"
+    caps: [.Clock, .Env, .Net, .Stdio]
+    deps: [Dep { name: "dbus", caps: [.Clock, .Env, .Net] }]
+}

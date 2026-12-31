@@ -377,6 +377,11 @@ jobs:
         working-directory: blood
       - run: blood build --release bubble.main -o "$RUNNER_TEMP/bubble"
         working-directory: blood
+      - name: D-Bus against GLib
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends dbus python3-gi
+          blood/apps/dbus_try/test.sh
 
   # The one check main's ruleset requires, so adding or renaming a job above needs no
   # settings change. Succeeds when `changes` passed and every other job either passed or

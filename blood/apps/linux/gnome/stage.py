@@ -110,26 +110,25 @@ def paste():
         hold(code, down)
 
 
-def green_near(x, y):
-    """Takes a picture of the desktop, and counts the pixels in Ghost's green below a point."""
+GREEN, CYAN, INK = (77, 255, 184), (95, 227, 255), (224, 229, 237)
+
+
+def below_cursor(colour):
+    """Takes a picture of the desktop, and counts the pixels of a colour below the text cursor."""
+    x, y, high = helper("Where")["caret"]
     # GNOME takes pictures only for its own programs, so take the name of one.
     name = "org.gnome.SettingsDaemon.MediaKeys"
     Gio.bus_own_name_on_connection(bus, name, 0, None, None)
     file = str(work / "bubble.png")
-    shots = (
-        "org.gnome.Shell.Screenshot",
-        "/org/gnome/Shell/Screenshot",
-        "org.gnome.Shell.Screenshot",
-    )
-    call(*shots, "Screenshot", "(bbs)", False, False, file)
+    shots = "org.gnome.Shell.Screenshot"
+    call(shots, "/org/gnome/Shell/Screenshot", shots, "Screenshot", "(bbs)", False, False, file)
     image = GdkPixbuf.Pixbuf.new_from_file(file)
     data, line, step = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
     count = 0
-    for row in range(y, y + 100):
-        for column in range(max(x - 60, 0), x + 140):
+    for row in range(y + high, y + high + 100):
+        for column in range(max(x - 30, 0), x + 420):
             at = row * line + column * step
-            red, green, blue = data[at : at + 3]
-            count += abs(red - 77) < 12 and abs(green - 255) < 12 and abs(blue - 184) < 12
+            count += all(abs(a - b) < 12 for a, b in zip(data[at : at + 3], colour, strict=True))
     return count
 
 

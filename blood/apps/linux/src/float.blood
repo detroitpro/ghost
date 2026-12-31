@@ -4,31 +4,44 @@ namespace linux
 priv const MARGIN: i32 = 12
 priv const FRAME: u64 = 33 * MS
 priv const FADE: f32 = 0.14
+/// How long a message stays.
+priv const TOLD: u64 = 3000 * MS
 
-/// Where the bubble goes: below the anchor, or above when there is no room, and always on one screen. The words grow to the
-/// right of the cursor, so on the right half of a screen it hangs to the left.
-pub fn spot(anchor: Option<(i32, i32)>, screens: [x11.wire.Place], width: i32, height: i32) -> (i32, i32) {
-    if screens.is_empty() { return (MARGIN, MARGIN) }
-    let on = screens[0]
-    let found = false
-    if anchor is .Some((x, y)) {
-        for s in screens {
-            let (left, top) = (s.x.to_i32(), s.y.to_i32())
-            if x >= left && x < left + s.width.to_i32() && y >= top && y < top + s.height.to_i32() {
-                on = s
-                found = true
-            }
+/// What the bubble is told.
+pub enum News {
+    Mood { mood: ghost.Mood }
+    /// Everything that was read so far.
+    Words { words: ghost.Words }
+    End { outcome: ghost.Outcome }
+}
+
+/// Where the picture goes, and at which end of it the card sits.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub x: i32, pub y: i32, pub across: look.Side, pub down: look.Side }
+
+/// Below the anchor, or above when there is no room, and always on one screen. Words grow away from the cursor, so on the
+/// right half of a screen the card hangs to the left. Without an anchor it sits at the bottom of the main screen.
+pub fn spot(anchor: Option<(i32, i32)>, screens: [x11.wire.Place]) -> Spot {
+    let (width, height) = (look.WIDTH.to_i32(), look.HEIGHT.to_i32())
+    if screens.is_empty() { return Spot { x: 0, y: 0, across: .Start, down: .Start } }
+    for s in screens {
+        let (left, top) = (s.x.to_i32(), s.y.to_i32())
+        let (right, bottom) = (left + s.width.to_i32(), top + s.height.to_i32())
+        if anchor is .Some((x, y)) && x >= left && x < right && y >= top && y < bottom {
+            let hangs = x > (left + right) / 2
+            let above = y + height > bottom
+            let at_x = if hangs { x + 23 - width } else { x - 23 }
+            let at_y = if above { y - 24 - height } else { y - 2 }
+            return Spot { x: within(at_x, left, right - width), y: within(at_y, top, bottom - height),
+                across: if hangs { .End } else { .Start }, down: if above { .End } else { .Start } }
         }
     }
-    let (left, top) = (on.x.to_i32(), on.y.to_i32())
-    let (right, bottom) = (left + on.width.to_i32(), top + on.height.to_i32())
-    let (x, y) = if anchor is .Some(at) && found { at } else { ((left + right) / 2, bottom - height - MARGIN * 2) }
-    let hangs_left = found && x > (left + right) / 2
-    let at_x = if !found { x - width / 2 } else if hangs_left { x - width + 23 } else { x - 23 }
-    let below = y + MARGIN
-    let at_y = if found && below + height + MARGIN > bottom { y - 36 - height } else { below }
-    (std.num.clamp(at_x, left + MARGIN, right - width - MARGIN), std.num.clamp(at_y, top + MARGIN, bottom - height - MARGIN))
+    let main = screens[0]
+    Spot { x: main.x.to_i32() + (main.width.to_i32() - width) / 2, y: main.y.to_i32() + main.height.to_i32() - height - MARGIN,
+        across: .Middle, down: .End }
 }
+
+priv fn within(v: i32, least: i32, most: i32) -> i32 { std.num.max(least, std.num.min(v, most)) }
 
 /// How loud a voice looks, from 0 to 1, next to the loudest moment so far. So a weak microphone moves the bars as much as a
 /// strong one. Below `HUSH` it is only the noise of the microphone itself.
@@ -40,10 +53,34 @@ priv fn level(loudest: u32, most: u32) -> f32 {
 priv const HUSH: u32 = 60
 
 pub fn float(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
-    while (try w.moods.recv()) is .Ok(mood) {
-        if mood is .Resting { continue }
+    let letters = look.Letters.new() catch {
+        std.Malformed { .. } | text.font.Error { .. } => {
+            std.sys.Stdio.eprintln("no bubble: the font is broken")
+            return
+        },
+    }
+    let next: Option<News> = .None
+    loop {
+        let first = match next {
+            .Some(show) => show.clone(),
+            .None => w.shows.recv() catch { std.sync.ChannelClosed => return },
+        }
+        next = .None
+        if !opens(first) { continue }
         // Dictation goes on without a bubble.
-        show(mood, w) catch { e => std.sys.Stdio.eprintln("no bubble: $e") }
+        next = show(first, mut letters, w) catch { e => {
+            std.sys.Stdio.eprintln("no bubble: $e")
+            .None
+        } }
+    }
+}
+
+/// Whether this is worth a bubble when there is none.
+priv fn opens(s: News) -> bool {
+    match s {
+        .Mood(mood) => mood != .Resting,
+        .Words(_) => false,
+        .End(outcome) => !outcome.message().is_empty(),
     }
 }
 
@@ -56,44 +93,63 @@ priv fn anchor() -> Option<(i32, i32)> needs { std.sys.Env, std.sys.Unix, std.sy
     if now is .Ok(.Some(n)) { n.anchor() } else { .None }
 }
 
-/// Shows it from here until Ghost rests.
-priv fn show(first: ghost.Mood, w: Wires)
+/// Shows it from here until there is nothing left to show. Gives what starts the next one, when that comes in between.
+priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { x11.Error } {
     let o = overlay.Overlay.open(overlay.Options { title: "Ghost", width: look.WIDTH, height: look.HEIGHT })?
     defer overlay.Overlay.close(move o)
-    let screens = o.screens()?
-    let (x, y) = spot(anchor(), screens, look.WIDTH.to_i32(), look.HEIGHT.to_i32())
-    o.place(x.to_i16(), y.to_i16())?
+    let at = spot(anchor(), o.screens()?)
+    o.place(at.x.to_i16(), at.y.to_i16())?
     o.show()?
-    let mood = first
-    let pixels = std.bytes.Bytes.new()
+    let on = look.Canvas.new()
+    let mood = ghost.Mood.Resting
+    let words = ""
+    let until: u64 = 0
     let begin = std.sys.Clock.now()
     let loud: f32 = 0.0
     let most: u32 = 0
     let there: f32 = 0.0
+    let told: Option<News> = .Some(first.clone())
     loop {
-        while w.moods.try_recv() is .Ok(next) { mood = next }
-        let resting = mood is .Resting || w.moods.is_closed()
-        there = std.f32.clamp(there + (if resting { -0.033 } else { 0.033 }) / FADE, 0.0, 1.0)
-        if resting && there == 0.0 { return }
-        let now = w.loud.with { l => l.load(.Relaxed) }
-        most = std.num.max(most, now)
-        let heard = level(now, most)
-        loud += (heard - loud) * (if heard > loud { 0.5 } else { 0.22 })
-        let t = ((std.sys.Clock.now() - begin) / MS).to_f32() / 1000.0
-        if mood is .Listening { look.frame(.Voice(loud), look.GREEN, t, there, mut pixels) } else {
-            look.frame(.Busy, look.VIOLET, t, there, mut pixels)
+        while told is .Some(news) {
+            match news {
+                // The next dictation may be somewhere else.
+                .Mood(.Listening) if until > 0 => return .Some(news.clone()),
+                .Mood(next) => mood = next,
+                .Words(all) => if mood != .Resting { words = all.reveal().to_owned() },
+                .End(outcome) => if !outcome.message().is_empty() {
+                    words = outcome.message()
+                    until = std.sys.Clock.now() + TOLD
+                },
+            }
+            told = match w.shows.try_recv() { .Ok(more) => .Some(more), .Err(_) => .None }
         }
-        o.draw(pixels.view_of())?
+        let now = std.sys.Clock.now()
+        let going = (mood is .Resting && now >= until) || w.shows.is_closed()
+        there = std.f32.clamp(there + (if going { -0.033 } else { 0.033 }) / FADE, 0.0, 1.0)
+        if going && there == 0.0 { return .None }
+        let heard = w.loud.with { l => l.load(.Relaxed) }
+        most = std.num.max(most, heard)
+        let high = level(heard, most)
+        loud += (high - loud) * (if high > loud { 0.5 } else { 0.22 })
+        let (shape, colour) = if until > 0 { (look.Shape.Still, look.CYAN) } else if mood is .Writing { (look.Shape.Busy, look.VIOLET) }
+            else { (look.Shape.Voice(loud), look.GREEN) }
+        on.draw(mut letters, look.Card { shape, colour, words: words.clone(), across: at.across, down: at.down }, ((now - begin) / MS).to_f32() / 1000.0, there)
+        o.draw(on.pixels)?
         o.sync()?
-        std.tasks.sleep(std.time.Duration { ns: FRAME.to_i64() }) catch { std.tasks.Cancelled => return }
+        std.tasks.sleep(std.time.Duration { ns: FRAME.to_i64() }) catch { std.tasks.Cancelled => return .None }
+        told = match w.shows.try_recv() { .Ok(more) => .Some(more), .Err(_) => .None }
     }
 }
 
 pub layer Bubble(w: Wires): ghost.Face needs { std.sys.Stdio } {
     fn show(mood: ghost.Mood) {
         std.sys.Stdio.eprintln("$mood")
-        let _ = w.moods.send(mood)
+        let _ = w.shows.send(.Mood(mood))
+    }
+    fn tell(outcome: ghost.Outcome) {
+        std.sys.Stdio.eprintln("$outcome")
+        let _ = w.shows.send(.End(outcome))
     }
 }
 
@@ -106,11 +162,10 @@ test "a weak microphone moves the bars as much as a strong one, and silence does
 
 test "the bubble sits by the cursor and stays on its screen" {
     let screens = [x11.wire.Place { x: 0, y: 0, width: 1920, height: 1080 }, x11.wire.Place { x: 1920, y: 0, width: 1280, height: 720 }]
-    assert spot(.Some((400, 300)), screens, 132, 56) == (377, 312)
-    assert spot(.Some((1500, 300)), screens, 132, 56) == (1391, 312)
-    assert spot(.Some((400, 1060)), screens, 132, 56) == (377, 968)
-    assert spot(.Some((1921, 10)), screens, 132, 56) == (1932, 22)
-    assert spot(.None, screens, 132, 56) == (894, 1012)
-    assert spot(.Some((9000, 10)), screens, 132, 56) == (894, 1012)
-    assert spot(.Some((5, 5)), [], 132, 56) == (12, 12)
+    assert spot(.Some((400, 300)), screens) == Spot { x: 377, y: 298, across: .Start, down: .Start }
+    assert spot(.Some((1500, 300)), screens) == Spot { x: 1083, y: 298, across: .End, down: .Start }
+    assert spot(.Some((400, 1060)), screens) == Spot { x: 377, y: 931, across: .Start, down: .End }
+    assert spot(.Some((1921, 10)), screens) == Spot { x: 1920, y: 8, across: .Start, down: .Start }
+    assert spot(.None, screens) == Spot { x: 740, y: 963, across: .Middle, down: .End }
+    assert spot(.Some((9000, 10)), screens) == spot(.None, screens)
 }

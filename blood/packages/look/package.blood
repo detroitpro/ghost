@@ -1,2 +1,5 @@
 /// What Ghost looks like, as pixels.
-Package { name: "look" }
+Package {
+    name: "look"
+    deps: [Dep { name: "text.font", source: .Blood }]
+}

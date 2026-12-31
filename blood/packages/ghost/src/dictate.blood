@@ -75,8 +75,29 @@ priv fn deliver(words: Words, meant: Field) -> Outcome needs { Desk, Clipboard, 
     }
 }
 
-/// Waits for the key and takes one dictation.
+/// What to tell someone about how it ended. Empty when they can see it for themselves.
+pub fn Outcome.message(o: Outcome) -> str {
+    match o {
+        .Written(_) | .Cancelled => "",
+        .Copied(.Halfway) => "Only a part was typed. All of it is on your clipboard: press Ctrl+V",
+        .Copied(_) => "On your clipboard. Press Ctrl+V",
+        .NothingHeard => "I heard nothing",
+        .Secret => "Not in a password field",
+        .Failed(.NoMicrophone) => "I can't reach the microphone",
+        .Failed(.NoModel) => "The speech model doesn't work",
+        .Failed(.NoKey) => "The desktop took the key back",
+        .Failed(.CannotType) | .Failed(.CannotCopy) => "I couldn't write that, not even on the clipboard",
+    }
+}
+
+/// Waits for the key, takes one dictation, and says how it ended.
 pub fn once() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, std.sys.Clock } {
+    let outcome = dictate()
+    Face.tell(outcome)
+    outcome
+}
+
+priv fn dictate() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Room, Memory, Face, std.sys.Clock } {
     let press = Key.wait() catch { trouble => return .Failed(trouble) }
     while !press.down { press = Key.wait() catch { trouble => return .Failed(trouble) } }
     let field = Desk.aim()

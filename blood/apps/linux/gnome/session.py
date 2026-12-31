@@ -4,14 +4,17 @@ import subprocess
 import time
 
 from stage import (
+    CYAN,
+    GREEN,
+    INK,
     PLAY,
     SAID,
+    below_cursor,
     call,
     check,
     done,
     ended,
     focus,
-    green_near,
     held,
     helper,
     paste,
@@ -99,9 +102,8 @@ seen = {}
 
 
 def look():
-    x, y, high = helper("Where")["caret"]
     # Between two words the bars are low, so look a few times.
-    green = [green_near(x, y + high) for _ in range(4)]
+    green = [below_cursor(GREEN) for _ in range(4)]
     seen.update(muted=muted(), music=music(), green=green)
     press("cancel", True)
 
@@ -136,12 +138,23 @@ check(
     end,
     held(),
 )
+check("the bubble says so", until(lambda: below_cursor(CYAN) > 20, 2))
 paste()
 there = until(lambda: held()["chat"].startswith("Many people"), 3)
 check("the words are on the clipboard", there, held())
 pasted = held()["chat"]
 paste()
 check("and can be pasted again", until(lambda: held()["chat"] == pasted * 2, 3), held())
+
+focus("text")
+press("dictate", True)
+until(lambda: said()[-1] == "Listening", 3)
+subprocess.run(PLAY, check=True)
+# After a pause what was said so far is read, and shown while Ghost still listens.
+check("the bubble shows the words so far", until(lambda: below_cursor(INK) > 300, 6))
+press("cancel", True)
+press("dictate", False)
+until(ended, 3)
 
 subprocess.run(["gnome-extensions", "disable", "ghost-desktop@heka.dev"], check=True)
 for n in (1, 2):

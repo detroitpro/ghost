@@ -55,7 +55,7 @@ def test_the_big_numbers_are_the_measured_ones():
         "0.3 GB of memory",
         "47 MB, everything included",
         "2.9 GB",
-        "38 MB",
+        "39 MB",
         "0.0%",
         "8,500",
         "64,900",

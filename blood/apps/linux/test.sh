@@ -67,6 +67,9 @@ else echo "FAIL the history: $kept"; exit 1; fi
 "$work/ghost" history --clear 2>/dev/null
 if grep -rq dance "$folder"; then echo "FAIL a trace is left"; exit 1; fi
 echo "ok   and gone without a trace when told to forget"
+if second=$(timeout 10 "$work/ghost" --model "$models/en-ru-uk.tzf" --voice "$models/silero_vad.onnx" --app ghost-test 2>&1) &&
+  [[ $second == *"running already"* ]]; then echo "ok   a second Ghost doesn't start"
+else echo "FAIL a second Ghost: $second"; exit 1; fi
 muted no
 echo "ok   the speaker has its sound back"
 heard "no bubble"

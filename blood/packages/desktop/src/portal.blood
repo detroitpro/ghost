@@ -26,6 +26,8 @@ pub enum Refusal {
     Missing
     /// The user said no.
     No
+    /// Ghost runs already, under this name.
+    Twice
     Broken { what: str }
 }
 

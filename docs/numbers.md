@@ -12,6 +12,7 @@ i5-11600K from 2021, without using a graphics card.
 |---|---|---|
 | **0.3 GB of memory** | 295 MB, at most 312 MB; 325 MB after an afternoon of real use | 2.9 GB (2.6 GB for `ghostd`, 0.33 GB for the desktop app): **9 times less** |
 | **47 MB, everything included** | program 6.5 MB, speech model 38.3 MB, voice detector 2.2 MB | 2.5 GB (72 MB installed, 2.4 GB for the speech model): **50 times less** |
+| **One download of 38 MB, and it works** | the package has the speech model in it and needs only the C library (glibc 2.38: Ubuntu 24.04 and 26.04, Debian 13) | 82 MB, then 2.4 GB for the speech model |
 | **Nothing runs until you press the key** | 0.0% of one core over 10 seconds, microphone closed | not measured |
 | **Your voice never leaves your computer** | nothing in the program connects to another computer. The speech model couldn't even if it wanted to: its package has no network access (`caps`). The microphone's package does, because a socket on this computer counts as one | the same promise |
 | **Ready in a second** | 1.0 s from starting the program to the key working, model loaded | not measured |
@@ -61,6 +62,7 @@ Before the website goes up, and after anything that could change a number:
 blood/apps/linux/gnome/test.sh measure     # memory, processor, start, key to text. About a minute, on a quiet computer
 blood run mic_try.main -- listen 2         # the first sound of your own microphone
 ls -l ~/.cache/ghost/blood                 # the models
+blood/apps/linux/package.sh 0.0.1 /tmp/p   # the size of the download
 ```
 
 The accuracy test uses LibriSpeech and FLEURS recordings and the `jiwer` and `whisper-normalizer` packages. It isn't in this

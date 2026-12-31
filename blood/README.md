@@ -46,6 +46,8 @@ blood run mic_try.main -- listen 2      # how fast the microphone starts, and ho
 apps/mic_try/test.sh                    # tries `pulse` on a sound server of its own
 apps/linux/test.sh                      # a whole dictation, with a stand-in for the desktop
 apps/linux/try.sh                       # Ghost in Blood on your own desktop, with a free key, next to an installed Ghost
+apps/linux/package.sh 2027.1.0 /tmp/p    # the Debian package. It takes the Rust version's place
+apps/linux/package_test.sh /tmp/p/*.deb # installs and removes it on clean systems, in Docker
 apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
 apps/linux/gnome/test.sh real           # the same with GNOME's own portal, and clicks through its questions
 apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time

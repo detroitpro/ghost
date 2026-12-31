@@ -90,6 +90,17 @@ pub fn float(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Ne
     }
 }
 
+/// Says that Ghost is there, and waits until it was read.
+pub fn say_ready() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let w = Wires.new()
+    defer Wires.release(move w)
+    let letters = look.Letters.new() catch { std.Malformed { .. } | text.font.Error { .. } => return }
+    let _ = show(.Hello(""), mut letters, w) catch { e => {
+        std.sys.Stdio.eprintln("no bubble: $e")
+        .None
+    } }
+}
+
 /// Whether this is worth a bubble when there is none.
 priv fn opens(s: News) -> bool {
     match s {

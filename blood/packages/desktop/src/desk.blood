@@ -27,7 +27,22 @@ pub fn Lines.open(app: str) -> Lines needs { std.sys.Env, std.sys.Unix, std.sys.
         Portal.close(move portal)
         fail refusal(e)
     } }
+    let alone = try only_one(mut session, app)
+    if alone is .Err(e) {
+        let _ = dbus.Bus.close(move session)
+        Portal.close(move portal)
+        fail e.clone()
+    }
     Lines { session: move session, portal: move portal, aim: .None, keys: .None, typing: .None, note: "", broken: false }
+}
+
+/// Takes a name on the bus that only one program can have. Two Ghosts would both write every dictation.
+priv fn only_one(mut session: dbus.Bus, app: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let name = "dev.heka.Ghost.${app.replace("-", "_").replace(".", "_")}"
+    // 4: don't queue for it. The answer is 1 when it is ours now, and 4 when it was already.
+    let got = session.call(dbus.Call { to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
+        member: "RequestName", body: [dbus.text(name), .U32(4)] }) catch { e => fail refusal(e) }
+    if got != [dbus.Value.U32(1)] && got != [dbus.Value.U32(4)] { fail .Twice }
 }
 
 pub fn Lines.close(move l: Lines) needs { std.sys.Net, std.sys.Poll } {

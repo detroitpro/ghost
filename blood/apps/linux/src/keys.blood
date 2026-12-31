@@ -37,7 +37,7 @@ pub fn watch_escape(app: str, hello: bool, lines: std.sync.Shared<std.sync.Mutex
         if !may || wish is .GiveBack { continue }
         hold_escape("$app.Cancel", w, wish is .Take) catch {
             desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("Escape: $what"),
-            desktop.Refusal.Missing | desktop.Refusal.No => {
+            desktop.Refusal.Missing | desktop.Refusal.No | desktop.Refusal.Twice => {
                 std.sys.Stdio.eprintln("Escape can't stop a dictation here")
                 may = false
             },
@@ -57,7 +57,7 @@ priv fn ask_to_type(app: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Line
     let _ = w.news.send(.Question)
     desktop.ask_typing(app, lines) catch {
         desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("typing: $what"),
-        desktop.Refusal.Missing | desktop.Refusal.No => std.sys.Stdio.eprintln("Ghost can't type here"),
+        desktop.Refusal.Missing | desktop.Refusal.No | desktop.Refusal.Twice => std.sys.Stdio.eprintln("Ghost can't type here"),
     }
     let _ = w.news.send(.Answered)
 }

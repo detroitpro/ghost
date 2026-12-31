@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Tries the `pulse` package on a sound server of its own: a made-up speaker, a known tone, no real devices.
-# Needs pipewire, pipewire-pulse, wireplumber and pulseaudio-utils.
+# Needs pipewire, pipewire-pulse, wireplumber, pulseaudio-utils and dbus-run-session.
 set -euo pipefail
+# WirePlumber before 0.5 doesn't start without a message bus. Give it one that isn't the desktop's.
+[[ -n ${ON_OWN_BUS:-} ]] || ON_OWN_BUS=1 exec dbus-run-session -- "$0"
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 pids=()
@@ -9,7 +11,7 @@ trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$
 (cd "$here/../.." && blood build --release mic_try.main -o "$work/mic_try")
 mkdir -p -m 700 "$work/run" "$work/config/wireplumber/wireplumber.conf.d" "$work/state"
 export XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state"
-unset PULSE_SERVER PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+unset PULSE_SERVER PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
 # Real sound cards, Bluetooth and cameras stay with the real server.
 cat >"$work/config/wireplumber/wireplumber.conf.d/none.conf" <<'CONF'
 wireplumber.profiles = {
@@ -23,6 +25,10 @@ wireplumber.profiles = {
   }
 }
 CONF
+# The same for WirePlumber before 0.5.
+mkdir "$work/config/wireplumber/main.lua.d" "$work/config/wireplumber/bluetooth.lua.d"
+printf '%s_monitor.enabled = false\n' alsa v4l2 libcamera >"$work/config/wireplumber/main.lua.d/51-none.lua"
+printf '%s_monitor.enabled = false\n' bluez bluez_midi >"$work/config/wireplumber/bluetooth.lua.d/51-none.lua"
 for server in pipewire wireplumber pipewire-pulse; do
   "$server" >"$work/$server.log" 2>&1 &
   pids+=($!)
@@ -55,4 +61,5 @@ check "muted, as another program sees it" "yes" "$(pactl get-sink-mute made_up)"
 "$work/mic_try" mute off >/dev/null
 check "and unmuted" "no" "$(pactl get-sink-mute made_up)"
 echo "$left"
+[[ $failed == 0 ]] || tail -n 5 "$work"/*.log
 exit "$failed"

@@ -23,7 +23,7 @@ s.stop()?
 
 ## Limits
 
-- Linux, with PipeWire or PulseAudio. Tried with PipeWire 1.6.
+- Linux, with PipeWire or PulseAudio. Tried with PipeWire 1.0 and 1.6.
 - It plays nothing yet, and changes no volumes.
 - One microphone at a time per connection.
 

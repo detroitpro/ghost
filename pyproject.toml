@@ -1,6 +1,6 @@
-# Root Python workspace for Ghost's repository tools (`tools/`).
-# This file is the single source of Ghost's version (`tools/version.py` syncs every copy),
-# the ruff settings for every Python file in the repo, and the uv workspace of `tools/`.
+# Ghost's repository tools (`tools/`).
+# This file is the single source of Ghost's version (`tools/version.py` syncs uv.lock) and has
+# the ruff settings for every Python file in the repo.
 [project]
 name = "ghost"
 version = "2026.12.12"
@@ -12,9 +12,6 @@ dependencies = []
 
 [tool.uv]
 package = false
-
-[tool.uv.workspace]
-members = ["tools"]
 
 [dependency-groups]
 dev = ["pytest>=8.3", "ruff>=0.8"]

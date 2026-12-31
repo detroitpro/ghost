@@ -11,8 +11,6 @@ const text = `# Ghost
 ## Docs
 
 - [README](${REPO}#readme): overview, architecture, building and trying it
-- [Dictation guide](${REPO}/blob/main/docs/dictation.md): hotkeys, delivery, Tidy, snippets, History, and privacy
-- [Architecture](${REPO}/blob/main/docs/architecture.md): crate layout, daemon lifecycle, and desktop shell
 - [Setup guide for coding agents](https://heyghost.app/agents.md)
 `;
 

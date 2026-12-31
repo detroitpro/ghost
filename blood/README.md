@@ -1,11 +1,9 @@
 # Ghost in Blood
 
-Ghost, written in [Blood](https://github.com/anomalyco/blood). This is the version that gets released
-([docs/releasing.md](../docs/releasing.md)). The Rust version in `crates/` and `apps/` is on its way out.
-What it could do and this one can't yet comes first, and new features after that.
+Ghost, written in [Blood](https://github.com/anomalyco/blood). Until the end of 2026 it was written in Rust and TypeScript. That
+version is in the history: its last release is [v2026.12.12](https://github.com/detroitpro/ghost/tree/v2026.12.12).
 
-At the end no Rust, TypeScript or CSS is left: the window is made with Blood's own UI framework. Blood is new,
-so parts are missing. We build them, as packages anyone can use. The one exception is the GNOME helper: GNOME
+Blood is new, so parts are missing. We build them, as packages anyone can use. The one exception is the GNOME helper: GNOME
 Shell runs only JavaScript.
 
 ## What is here
@@ -51,6 +49,7 @@ apps/linux/package.sh 2027.1.0 /tmp/p    # the Debian package and the AppImage. 
 apps/linux/package_test.sh /tmp/p/*.deb # installs and removes it on clean systems, in Docker
 apps/linux/appimage_test.sh /tmp/p/*.AppImage    # starts it on Arch, Fedora and openSUSE, in Docker
 apps/linux/update_test.sh               # updates Ghost from a made-up GitHub. Needs Docker and minisign
+apps/linux/gnome-helper/check.sh         # the helper inside GNOME, with stand-ins for GNOME
 apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
 apps/linux/gnome/test.sh real           # the same with GNOME's own portal, and clicks through its questions
 apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time
@@ -97,8 +96,8 @@ starts it again, never in the middle of a dictation. After "Later" it asks again
 
 ## Rules
 
-- **Not a copy of the Rust version.** The Rust code says what Ghost must do and which problems people ran into, not
-  how to build it. Before moving a part over, ask what Blood makes unnecessary. See the next section.
+- **Not a copy of the Rust version.** Its code says what Ghost must do and which problems people ran into, not how to
+  build it. Before bringing a part back, ask what Blood makes unnecessary. See the next section.
 - **Each package lists what it may touch** (`caps` in `package.blood`). Only the packages for Tidy and for
   downloading models will get to the internet. New versions come by way of `curl`. `overlay`, `dbus` and `pulse` have network access because a socket
   on this computer counts as one.
@@ -108,7 +107,7 @@ starts it again, never in the middle of a dictation. After "Later" it asks again
 
 ## What Blood is for here
 
-The Rust version is a background service, a desktop app, a web API between them and a client made from that API.
+The Rust version was a background service, a desktop app, a web API between them and a client made from that API.
 In Blood it is one program, so the API, the client and the code that restarts one half when it falls over have
 nothing left to do.
 

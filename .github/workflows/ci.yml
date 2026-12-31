@@ -3,10 +3,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # No merge queue since 2026-12-28 (GitHub has them for organizations only), so this never fires:
-  # a pull request's own checks gate it, and the nightly release's pull request changes Cargo.toml,
-  # which runs the full suite before anything ships.
-  merge_group:
 
 permissions:
   contents: read
@@ -17,28 +13,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Path classification for PRs, merge_group, and pushes to main:
-  # - Docs-only / agent-skill-only PRs skip all heavy jobs so ci-ok turns green in ~1 minute.
-  # - PRs run only the touched language stacks; Rust PRs narrow clippy/nextest to Moon's
-  #   affected crate subgraph unless workspace-wide config changed (`rust_full`).
-  # - merge_group always runs full workspace verification (python + typescript + full rust)
-  #   plus bundle (.deb) when packaging files changed.
-  # - push to main skips redundant re-verification (merge_group already verified the exact
-  #   SHA) and only warms the Rust cache when Rust changed, plus bundle (.deb) when packaging
-  #   files changed.
+  # Only what a pull request touches gets tested. One that changes words alone is green in a minute. The nightly release's
+  # changes pyproject.toml, so everything is tested once more before it goes out.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
       python: ${{ steps.filter.outputs.python }}
-      typescript: ${{ steps.filter.outputs.typescript }}
-      rust: ${{ steps.filter.outputs.rust }}
-      rust_full: ${{ steps.filter.outputs.rust_full }}
-      openapi: ${{ steps.filter.outputs.openapi }}
-      packaging: ${{ steps.filter.outputs.packaging }}
       blood: ${{ steps.filter.outputs.blood }}
     steps:
       - uses: actions/checkout@v4
@@ -49,83 +30,21 @@ jobs:
         with:
           filters: |
             python:
-              - 'tools/**'
-              - 'scripts/**'
+              - '**/*.py'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.python-version'
-              - '**/*.py'
-              - 'Cargo.toml'
-              - 'package.json'
-              - '.moon/**'
               - '.github/workflows/ci.yml'
-            typescript:
-              - 'apps/desktop/src/**'
-              - 'apps/desktop/test/**'
-              - 'apps/desktop/public/**'
-              - 'apps/desktop/*.html'
-              - 'apps/desktop/*.json'
-              - 'apps/desktop/*.ts'
-              - 'apps/desktop/moon.yml'
-              - 'packages/api/**'
-              - 'packages/client-ts/**'
-              - 'packages/ui/**'
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - '.moon/**'
-              - '.github/workflows/ci.yml'
-            rust:
-              - 'crates/**'
-              - 'apps/desktop/src-tauri/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - '.cargo/**'
-              - '.config/**'
-              - 'rust-toolchain.toml'
-              - 'deny.toml'
-              - 'packages/api/**'
-              - 'scripts/models.sh'
-              - '.moon/**'
-              - '.github/workflows/ci.yml'
-            rust_full:
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - '.cargo/**'
-              - '.config/hakari.toml'
-              - 'crates/ghost-workspace-hack/**'
-              - 'rust-toolchain.toml'
-              - 'deny.toml'
-              - '.moon/**'
-              - '.github/workflows/ci.yml'
-            openapi:
-              - 'crates/ghost-api/**'
-              - 'packages/api/openapi.json'
-            packaging:
-              - '.github/workflows/ci.yml'
-              - 'apps/desktop/src-tauri/tauri*.conf.json'
-              - 'apps/desktop/src-tauri/build.rs'
-              - 'apps/desktop/src-tauri/Cargo.toml'
-              - 'apps/desktop/src-tauri/prerm'
-              - 'apps/desktop/src-tauri/icons/**'
-              - 'apps/desktop/src-tauri/capabilities/**'
-              - 'scripts/sidecars.sh'
-              - 'scripts/onnxruntime.sh'
-              - 'scripts/models.sh'
-              - 'scripts/distro-check.sh'
-              - 'tools/release_manifest.py'
-              - 'Cargo.toml'
-              - 'package.json'
             blood:
               - 'blood/**'
+              - 'pyproject.toml'
               - '.github/actions/blood/**'
               - '.github/workflows/ci.yml'
 
-  # Python repository tools under tools/ and scripts/: ruff over all Python files, plus
-  # pytest over the tools' tests (version sync, licences, release manifest, and scripts/deploy.sh).
+  # Versions, the list of a release, and the style of every Python file.
   python:
     needs: changes
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && needs.changes.outputs.python == 'true')
+    if: github.event_name == 'pull_request' && needs.changes.outputs.python == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -135,227 +54,12 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run --project tools pytest -q -p no:cacheprovider
+      - run: uv run pytest -q -p no:cacheprovider
 
-  typescript:
-    needs: changes
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && needs.changes.outputs.typescript == 'true')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
-      - run: pnpm install --frozen-lockfile
-      - name: generated client is current
-        run: pnpm gen:check
-      - run: pnpm typecheck
-      - run: pnpm test
-      - name: desktop frontend builds
-        run: pnpm build
-
-  # The Rust workspace: the daemon's crates and the Tauri shell.
-  # - pull_request: uses Moon's crate DAG (`moon query projects --affected --downstream deep`)
-  #   to run clippy + nextest only on affected crates (falling back to --workspace when
-  #   Cargo.toml, Cargo.lock, .cargo/**, .moon/**, or ci.yml changed).
-  # - merge_group: full --workspace clippy + nextest + openapi + cargo-deny.
-  # - push to main: cache-warm only (`cargo test --workspace --locked --no-run`) so
-  #   Swatinem/rust-cache saves fresh dependency artifacts on main without re-running the
-  #   full test suite that merge_group just verified.
-  rust:
-    needs: changes
-    if: >-
-      github.event_name == 'merge_group'
-      || (github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true')
-      || (github.event_name == 'push' && needs.changes.outputs.rust == 'true')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
-      - name: system libraries
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev clang libclang-dev lld \
-            libpipewire-0.3-dev libspa-0.2-dev libpulse-dev libasound2-dev
-      # Only main saves the cache: a pull request restores main's and adds nothing to the
-      # repository's 10 GB, which pull requests' own copies were filling.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # On push to main, merge_group already verified this exact commit; warm and save
-      # third-party dependency artifacts in rust-cache without re-running the test suite.
-      - name: warm rust cache on main
-        if: github.event_name == 'push'
-        run: |
-          mkdir -p apps/desktop/dist
-          cargo test --workspace --locked --no-run
-      - name: install moon (pinned, no proto)
-        if: github.event_name == 'pull_request' && needs.changes.outputs.rust_full != 'true'
-        run: |
-          set -euo pipefail
-          ver="2.6.10"
-          sha="30f9d112cb25aff4bcaa0752a6a22a31e2c18995514ee80eeda77a9f5989b864"
-          url="https://github.com/moonrepo/moon/releases/download/v${ver}/moon_cli-x86_64-unknown-linux-gnu.tar.xz"
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          curl -fsSL "$url" -o "$tmp/moon.tar.xz"
-          echo "${sha}  ${tmp}/moon.tar.xz" | sha256sum -c -
-          tar -xJf "$tmp/moon.tar.xz" -C "$tmp"
-          install -Dm755 "$tmp/moon_cli-x86_64-unknown-linux-gnu/moon" "$RUNNER_TEMP/moon-bin/moon"
-          echo "$RUNNER_TEMP/moon-bin" >> "$GITHUB_PATH"
-      - name: determine cargo scope
-        id: scope
-        if: github.event_name != 'push'
-        run: |
-          set -euo pipefail
-          if [[ "${{ github.event_name }}" == "merge_group" || "${{ needs.changes.outputs.rust_full }}" == "true" ]]; then
-            echo "mode=workspace" >> "$GITHUB_OUTPUT"
-            echo "args=--workspace" >> "$GITHUB_OUTPUT"
-            echo "needs_ort=true" >> "$GITHUB_OUTPUT"
-            echo "needs_openapi=true" >> "$GITHUB_OUTPUT"
-            echo "Rust scope: full --workspace"
-            exit 0
-          fi
-
-          # On pull_request, HEAD is the synthetic merge commit whose first parent is base.
-          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
-            base=$(git rev-parse HEAD^1)
-          else
-            base="${{ github.event.pull_request.base.sha }}"
-          fi
-
-          mapfile -t crates < <(
-            MOON_BASE="$base" MOON_HEAD="HEAD" \
-              moon query projects --affected remote --downstream deep --language rust \
-              | jq -r '.projects | map(.id) | sort | .[]'
-          )
-
-          if ((${#crates[@]} == 0)); then
-            echo "mode=workspace" >> "$GITHUB_OUTPUT"
-            echo "args=--workspace" >> "$GITHUB_OUTPUT"
-            echo "needs_ort=true" >> "$GITHUB_OUTPUT"
-            echo "needs_openapi=true" >> "$GITHUB_OUTPUT"
-            echo "Rust scope: full --workspace (cross-cutting input changed)"
-            exit 0
-          fi
-
-          args=""
-          needs_ort="false"
-          needs_openapi="${{ needs.changes.outputs.openapi }}"
-          for c in "${crates[@]}"; do
-            args+=" -p $c"
-            case "$c" in
-              ghost-infer|ghostd) needs_ort="true" ;;
-              ghost-api) needs_openapi="true" ;;
-            esac
-          done
-          args="${args# }"
-          echo "mode=affected" >> "$GITHUB_OUTPUT"
-          echo "args=$args" >> "$GITHUB_OUTPUT"
-          echo "needs_ort=$needs_ort" >> "$GITHUB_OUTPUT"
-          echo "needs_openapi=$needs_openapi" >> "$GITHUB_OUTPUT"
-          echo "Rust scope (Moon affected + downstream): $args"
-      - uses: taiki-e/install-action@nextest
-        if: github.event_name != 'push'
-      - if: github.event_name != 'push'
-        run: cargo fmt --all --check
-      # generate_context! wants the frontend's folder to exist; its contents don't matter to a check.
-      - if: github.event_name != 'push'
-        run: mkdir -p apps/desktop/dist
-      - name: clippy
-        if: github.event_name != 'push'
-        run: cargo clippy ${{ steps.scope.outputs.args }} --locked --all-targets -- -D warnings
-      # ONNX Runtime 1.24.4 and Silero VAD into the cache: `ort` loads the library at run time,
-      # so every test that opens a session needs it there, and daemon tests read Silero from the
-      # cache (`ghost_infer::models`). Skipped on PRs whose affected crates do not touch inference.
-      - if: github.event_name != 'push' && steps.scope.outputs.needs_ort == 'true'
-        run: scripts/onnxruntime.sh
-      - if: github.event_name != 'push' && steps.scope.outputs.needs_ort == 'true'
-        run: scripts/models.sh
-      - name: nextest
-        if: github.event_name != 'push'
-        run: cargo nextest run ${{ steps.scope.outputs.args }} --locked
-      # The contract the TypeScript client is generated from is the Rust types' document.
-      - name: openapi.json is current
-        if: github.event_name != 'push' && steps.scope.outputs.needs_openapi == 'true'
-        run: cargo run -q -p ghost-api --bin ghost-api-export --locked | diff -u packages/api/openapi.json -
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && needs.changes.outputs.rust_full == 'true')
-        with: { command: check }
-      - name: install cargo-hakari (pinned)
-        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && needs.changes.outputs.rust_full == 'true')
-        run: |
-          set -euo pipefail
-          ver="0.9.39"
-          sha="699a3193a9bd1a8d914b970d3f50f3385f24fbd8b1294d0c0ff31fbe7c2c9f48"
-          url="https://github.com/guppy-rs/guppy/releases/download/cargo-hakari-${ver}/cargo-hakari-${ver}-x86_64-unknown-linux-gnu.tar.gz"
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          curl -fsSL "$url" -o "$tmp/hakari.tar.gz"
-          echo "${sha}  ${tmp}/hakari.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/hakari.tar.gz" -C "$tmp"
-          bin=$(find "$tmp" -name cargo-hakari -type f | head -1)
-          install -Dm755 "$bin" "$RUNNER_TEMP/hakari-bin/cargo-hakari"
-          echo "$RUNNER_TEMP/hakari-bin" >> "$GITHUB_PATH"
-      - name: workspace-hack is current
-        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && needs.changes.outputs.rust_full == 'true')
-        run: cargo hakari verify
-
-  # The bundle: the daemon and the desktop app in release, packaged as a .deb
-  # with what they need. Runs only when packaging files change (the list in `changes`);
-  # .AppImage packaging lives in release.yml.
-  bundle:
-    needs: changes
-    if: needs.changes.outputs.packaging == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      BUNDLES: deb
-    steps:
-      - uses: actions/checkout@v4
-      - name: system libraries
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev clang libclang-dev lld \
-            libpipewire-0.3-dev libspa-0.2-dev libpulse-dev libasound2-dev
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: scripts/onnxruntime.sh
-      - run: scripts/models.sh
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
-      - run: pnpm install --frozen-lockfile
-      - name: the bundle
-        run: pnpm tauri build --ci --bundles "$BUNDLES"
-      - name: the bundle carries the daemon, the desktop app, ONNX Runtime, Silero VAD and its record
-        run: |
-          ls -la target/release/bundle/deb/*.deb
-          for b in ghostd heka-ghost-desktop; do
-            dpkg-deb -c target/release/bundle/deb/*.deb | grep -q "usr/bin/$b\$" || { echo "missing: $b"; exit 1; }
-          done
-          for f in onnxruntime/libonnxruntime.so.1.24.4 onnxruntime/LICENSE \
-                   models/silero_vad.onnx models/LICENSE.silero-vad \
-                   ghost-build.json; do
-            dpkg-deb -c target/release/bundle/deb/*.deb | grep -q "usr/lib/heka-ghost-desktop/$f\$" \
-              || { echo "missing: $f"; exit 1; }
-          done
-          dpkg-deb --fsys-tarfile target/release/bundle/deb/*.deb \
-            | tar -xO --wildcards '*/heka-ghost-desktop/ghost-build.json' \
-            | tee /dev/stderr | grep -qF "\"commit\": \"$(git rev-parse HEAD)\""
-
-  # Ghost in Blood (blood/README.md). The runner has Clang, which Blood links with.
+  # Ghost (blood/README.md). The runner has Clang, which Blood links with.
   blood:
     needs: changes
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && needs.changes.outputs.blood == 'true')
+    if: github.event_name == 'pull_request' && needs.changes.outputs.blood == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -371,6 +75,8 @@ jobs:
         working-directory: blood
       - name: D-Bus against GLib
         run: blood/apps/dbus_try/test.sh
+      - name: GNOME's helper, with stand-ins for GNOME
+        run: blood/apps/linux/gnome-helper/check.sh
       - name: sound, on a made-up card
         run: blood/apps/mic_try/test.sh
       - name: speech to text
@@ -393,10 +99,10 @@ jobs:
 
   # The one check main's ruleset requires, so adding or renaming a job above needs no
   # settings change. Succeeds when `changes` passed and every other job either passed or
-  # was skipped by path/event filtering; fails on any failure or cancellation.
+  # was skipped; fails on any failure or cancellation.
   ci-ok:
     if: always()
-    needs: [changes, python, typescript, rust, bundle, blood]
+    needs: [changes, python, blood]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

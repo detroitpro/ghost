@@ -3,36 +3,18 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
-.mypy_cache/
 dist/
-build/
-*.egg-info/
+node_modules/
+*.tsbuildinfo
 
 # Local state and secrets
-# Retired mobile checkout may still contain native builds and signing keys.
-/apps/mobile/
 .env
 .env.*
-!.env.example
-*.db
-*.db-wal
-*.db-shm
 
-# Models and audio are downloaded, not committed
+# Models and recordings are downloaded, not committed
 models/
 *.onnx
 *.wav
 
 # Local notes, never committed
 .scratch/
-node_modules/
-dist/
-*.tsbuildinfo
-apps/desktop/src-tauri/target/
-/target/
-.pnpm-store/
-apps/desktop/src-tauri/gen/
-# The bundle's staged inputs (scripts/sidecars.sh, scripts/onnxruntime.sh stage)
-apps/desktop/src-tauri/resources/
-# Moon local graph/hash cache
-.moon/cache/

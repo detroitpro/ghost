@@ -5,7 +5,7 @@
  * whole pixels, no mitts. `/favicon.ico` (16, 32, 48) is for browsers that don't take an SVG;
  * `node packages/ui/scripts/marks.mjs site` writes it.
  */
-import { markSvg } from "@ghost/ui/src/mark";
+import { markSvg } from "../brand/mark";
 
 export function GET() {
   return new Response(markSvg(16, { id: "fav" }), { headers: { "content-type": "image/svg+xml" } });

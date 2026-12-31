@@ -4,8 +4,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 dist/
-node_modules/
-*.tsbuildinfo
+# Copied when the website goes online
+site/agents.md
 
 # Local state and secrets
 .env

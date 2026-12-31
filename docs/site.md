@@ -1,75 +1,21 @@
-# The site: heyghost.app
+# The website: heyghost.app
 
-This is the old page, about the Rust version. A new one takes its place.
+One page in plain HTML and CSS, in `site/`. No build, no scripts, no cookies, and nothing from anywhere else. Open
+`site/index.html` in a browser and that's it.
 
-**Not published since 2026-12-28.** The source stays here; its deploy workflow and GitHub Pages are
-off, and heyghost.app redirects to this repository (`/agents.md` to `docs/agent-setup.md`). To bring it
-back, restore `.github/workflows/site.yml` from history and turn Pages on.
+- **The numbers come first**, memory above all. They come from [numbers.md](numbers.md), which says how each was measured and what not to
+  claim. Change one there and here.
+- **It says where the old version was better.** That stays, for as long as it's true.
+- **The look is the launch film's:** black, one red, tall letters that glow and drip. `style.css` has all of it. The letters are Libre
+  Caslon Condensed, JetBrains Mono and Inter (all SIL Open Font License), cut down to what the page needs with `pyftsubset`.
+- **The dictation in the middle** is drawn in CSS and goes round every 9 seconds. The bubble shows what Ghost really writes: its
+  speech model leaves out the "um" by itself, so the "um" hangs around outside. Whoever asks their computer for less motion gets a still.
+- **The film** is `media/ghost.mp4` (720p) with captions in `media/ghost.vtt`. It was made with
+  [Bloodshot](https://github.com/anomalyco/bloodshot), which is written in Blood too.
+- `/agents.md` is [agent-setup.md](agent-setup.md), copied when the page goes online.
 
-`site/` is Ghost's public website, a zero-JavaScript static Astro page that was deployed to GitHub
-Pages at <https://heyghost.app>. Detailed documentation stays in this repository and the page links to
-it.
+`uv run pytest tools/tests/test_site.py` checks that every file, place and link is there, that nothing comes from elsewhere, that the
+first look stays small, and that the big numbers are the measured ones. CI runs it.
 
-**When it comes back, the numbers come first**: memory and size before anything else on the page. They come from
-[numbers.md](numbers.md), which says how each was measured and what not to claim. Measure again before publishing.
-
-## Structure
-
-- **`site/src/pages/index.astro`**: Single static landing page for Ghost (100% local dictation
-  for Linux) with zero `<script>` tags, self-hosted fonts (`@fontsource-variable/inter` and
-  `@fontsource-variable/jetbrains-mono`), and light/dark theming via `prefers-color-scheme`.
-- **`site/src/layouts/Base.astro`**: Shared `<head>`, canonical URL, preloaded Inter latin
-  subset, SVG/ICO favicons, and Open Graph / Twitter Card metadata pointing to `/og.jpg`.
-- **`site/src/components/Wordmark.astro`**: Inlines Ghost's 32 px Wisp chip from
-  `src/brand/mark.ts` (`markSvg`) once in the header and references it via `<use>` in the footer.
-- **`site/src/pages/agents.md.ts`**: Serves `docs/agent-setup.md` byte-for-byte as Markdown at
-  `https://heyghost.app/agents.md`.
-- **`site/src/pages/llms.txt.ts`**: Serves a concise plain-text summary at `/llms.txt` pointing
-  coding agents and LLMs to `https://heyghost.app/agents.md` and the repo docs.
-- **`site/src/pages/favicon.svg.ts`**: Emits Ghost's 16 px SVG mark at build time.
-- **`site/src/agent-prompt.txt`**: The copyable coding-agent setup prompt rendered directly on
-  the home page under `#install`.
-- **`site/public/`**: Static assets copied unchanged into `site/dist/`:
-  - `CNAME` (`heyghost.app`), `robots.txt`
-  - `favicon.ico`, `apple-touch-icon.png`
-  - `og.jpg` (1200×630 dark-mode Open Graph card, < 80 KB)
-  - `media/dictation-bubble.webp` (hero screenshot of the floating dictation bubble, copied
-    from the old README)
-  - `oauth/client.json` (published at `https://heyghost.app/oauth/client.json`)
-
-Nothing on the site fetches third-party resources, sets cookies, runs analytics, or ships
-client-side scripts. Every release link points to `releases/latest` (never a versioned asset
-filename).
-
-## Local Commands
-
-In `site/`, which has its own `package.json` and lock file:
-
-```bash
-pnpm install
-pnpm dev          # http://localhost:4321
-pnpm site:check   # TypeScript typecheck
-pnpm site:build   # builds static output into site/dist/
-pnpm site:verify  # checks public/, /agents.md, /llms.txt, zero <script>, and repo links
-pnpm site:budget  # enforces first-paint and image weight ceilings
-```
-
-## Verification & Budget
-
-- **`site/scripts/verify-agents.mjs`** (`site:verify`): verifies every file in `site/public/`
-  ships unchanged in `site/dist/`, `dist/agents.md` equals `docs/agent-setup.md` byte-for-byte,
-  `dist/llms.txt` links to `https://heyghost.app/agents.md`, the home page includes
-  `site/src/agent-prompt.txt`, carries zero `<script>` tags, has no stale references or
-  versioned release download URLs, and every `github.com/detroitpro/ghost/blob/main/...` link
-  exists in the repository.
-- **`site/scripts/budget.mjs`** (`site:budget`): fails the build if:
-  - First paint (HTML + CSS + preloaded font + local hero images, gzip level 9 for text and raw
-    bytes for binary assets) exceeds **140 KB**
-  - Any `<script>` tag appears on the home page
-  - Any local media image or `/og.jpg` is missing or exceeds **80 KB**
-
-## Deploying
-
-How it worked until 2026-12-28: `.github/workflows/site.yml` ran `site:check`, `site:build`, `site:verify`, and `site:budget`
-on pull requests and pushes to `main` touching `site/` or `docs/agent-setup.md`. Pushes to `main` (and manual `workflow_dispatch` runs on `main`) deployed
-`site/dist` to GitHub Pages via `actions/deploy-pages`.
+`scripts/site-online.sh` puts it online, on Cloudflare Pages. Nothing does that by itself, so run it after a merge that touches `site/` or
+`docs/agent-setup.md`. `PREVIEW=1` shows a version at an address of its own first.

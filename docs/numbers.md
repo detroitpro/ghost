@@ -1,0 +1,67 @@
+# Numbers
+
+What Ghost costs and how good it is, for the website and for everyone who wants to check. **The website shows these first**, and
+takes every number from here. A number without a way to measure it again doesn't belong here.
+
+These are for the Blood version (`blood/`), which will replace the Rust one. Measured on December 31, 2026, on an Intel Core
+i5-11600K from 2021, without using a graphics card.
+
+## For the top of the page
+
+| Say | Exactly | Against the Rust version |
+|---|---|---|
+| **0.3 GB of memory** | 295 MB, at most 312 MB; 325 MB after an afternoon of real use | 2.9 GB (2.6 GB for `ghostd`, 0.33 GB for the desktop app): **9 times less** |
+| **47 MB, everything included** | program 6.5 MB, speech model 38.3 MB, voice detector 2.2 MB | 2.5 GB (72 MB installed, 2.4 GB for the speech model): **50 times less** |
+| **Nothing runs until you press the key** | 0.0% of one core over 10 seconds, microphone closed | not measured |
+| **Your voice never leaves your computer** | nothing in the program connects to another computer. The speech model couldn't even if it wanted to: its package has no network access (`caps`). The microphone's package does, because a socket on this computer counts as one | the same promise |
+| **Ready in a second** | 1.0 s from starting the program to the key working, model loaded | not measured |
+
+## The rest
+
+| | Blood version | Rust version |
+|---|---|---|
+| Asking for the microphone to the first sound | 0.05 to 0.09 s | 0.20 s for half of them, counted from the key press |
+| Letting go of the key to the words in the field | 0.72 s for half of them, 1.03 s at worst, on a very busy computer | 0.46 s for half of them, 1.2 s for nine in ten, in 251 real dictations |
+| Processor time for a dictation of 4.3 s | 0.57 s | not measured |
+| Reading 10 s of speech | about 0.8 s on one busy core | not measured |
+| Finding the text field with the keyboard | about 0.01 s | not measured |
+| Programs that run | 1 | 2 |
+| Lines of code | 5,800 | 59,600 (Rust, TypeScript and CSS), for more features |
+
+## How many words are wrong
+
+Public recordings of people reading aloud. Names, numbers and spelling count as in the usual tests of speech models.
+
+| Recordings | TinyASR in Ghost | Others |
+|---|---|---|
+| 140 in English, 2,595 words | **7.9%** | |
+| 70 of those, from audiobooks | 6.2% | |
+| 56 of those, from the news | 8.0% | 6.2% with Parakeet, compressed to 8 bits |
+| 115 in English | 8.4% | 9.5% with TinyASR's own program |
+
+The model reads English, Russian and Ukrainian. A second one reads English, Spanish, Italian and Portuguese, with 9.2% wrong in
+English. Only English was tested.
+
+## Don't say yet
+
+- **That it is faster than the Rust version.** The last word on that needs a quiet computer. So far the Rust version was quicker to
+  the text, in real use, and the Blood version was measured with 24 programs competing for 12 threads.
+- **That it is as accurate as Parakeet.** It isn't: about 8 words in 100 are wrong against 6. The Rust version uses the full-size
+  Parakeet, which wasn't tested on these recordings.
+- **Anything about other languages, or about other apps.** Nobody measured it.
+- **"Nothing connects to another computer" once Tidy is in.** Tidy sends the text, never the sound, to the AI service someone chose. Then
+  the sentence has to say so.
+- **"50 times less"** counts the speech model. The program alone is 11 times smaller.
+
+## Measure again
+
+Before the website goes up, and after anything that could change a number:
+
+```sh
+blood/apps/linux/gnome/test.sh measure     # memory, processor, start, key to text. About a minute, on a quiet computer
+blood run mic_try.main -- listen 2         # the first sound of your own microphone
+ls -l ~/.cache/ghost/blood                 # the models
+```
+
+The accuracy test uses LibriSpeech and FLEURS recordings and the `jiwer` and `whisper-normalizer` packages. It isn't in this
+repository yet.

@@ -8,6 +8,9 @@ back, restore `.github/workflows/site.yml` from history and turn Pages on.
 Pages at <https://heyghost.app>. Detailed documentation stays in this repository and the page links to
 it.
 
+**When it comes back, the numbers come first**: memory and size before anything else on the page. They come from
+[numbers.md](numbers.md), which says how each was measured and what not to claim. Measure again before publishing.
+
 ## Structure
 
 - **`site/src/pages/index.astro`**: Single static landing page for Ghost (100% local dictation

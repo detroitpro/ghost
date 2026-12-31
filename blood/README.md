@@ -108,6 +108,8 @@ path starts asking for memory; the simulated network for `dbus` and `pulse`; `pk
 
 ## Numbers to beat
 
+Where the Blood version stands is in [docs/numbers.md](../docs/numbers.md).
+
 The Rust version on an Intel Core i5-11600K with no graphics card, from
 Ghost's own log of 251 real dictations, December 20 to 31, 2026:
 

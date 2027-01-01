@@ -10,7 +10,9 @@ try() {
 set -euo pipefail
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; exit 1; fi; }
 export HOME=/home/someone; mkdir -p $HOME/.local/share/ghost; echo mine >$HOME/.local/share/ghost/keep
+mkdir -p /etc/xdg/autostart; touch /etc/xdg/autostart/heka-ghost-desktop.desktop
 dpkg -i /new.deb >/dev/null
+check "it starts once at login, also after an update from the old name" "[[ \$(ls /etc/xdg/autostart) == blood-ghost.desktop ]]"
 check "it runs, with nothing else installed" "blood-ghost --help | grep -q history"
 check "it finds nothing said yet" "blood-ghost history 2>&1 | grep -q 'Nothing is kept yet'"
 check "its models are there" "[[ -s /usr/share/ghost/en-ru-uk.tzf && -s /usr/share/ghost/silero_vad.onnx ]]"

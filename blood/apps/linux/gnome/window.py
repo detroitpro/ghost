@@ -4,86 +4,37 @@ Uses Ghost's own window with a real keyboard and a real mouse.
 """
 
 import json
-import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from gi.repository import GdkPixbuf
 from stage import (
-    MUTTER,
     PLAY,
-    SESSION,
-    call,
     check,
+    click,
     done,
     ended,
     focus,
     held,
     hold,
-    keys,
     paste,
     photograph,
+    place,
     portal,
+    press_mouse,
     said,
     start,
+    step,
     tap,
     tell_fields,
     until,
+    visible,
     work,
+    write,
 )
 
-LETTERS = {"\t": 0xFF09, "\n": 0xFF0D, "\x1b": 0xFF1B}
 log = work / "window.log"
-
-
-def write(text):
-    for letter in text:
-        for down in (True, False):
-            sign = LETTERS.get(letter, ord(letter))
-            call(MUTTER, keys, SESSION, "NotifyKeyboardKeysym", "(ub)", sign, down)
-
-
-def place():
-    """Where the window is. The bubble is called Ghost too, but it has another size."""
-    ask = ["xwininfo", "-root", "-tree"]
-    windows = subprocess.run(ask, capture_output=True, text=True, check=True).stdout
-    found = re.search(r'"Ghost": .* 760x500\+\d+\+\d+ +\+(\d+)\+(\d+)', windows)
-    at = found and (int(found[1]), int(found[2]))
-    # Until GNOME has found a place for it, it is in the corner.
-    return at if at != (0, 0) else None
-
-
-def step(x, y):
-    call(MUTTER, keys, SESSION, "NotifyPointerMotionRelative", "(dd)", float(x), float(y))
-    time.sleep(0.05)
-
-
-def press_mouse(down):
-    time.sleep(0.15)
-    call(MUTTER, keys, SESSION, "NotifyPointerButton", "(ib)", 272, down)
-
-
-def click(x, y):
-    """Clicks a place in the window."""
-    left, top = place()
-    # The mouse only knows steps, so by way of a corner where nothing opens.
-    for dx, dy in ((0, 5000), (-5000, 0), (-5000, 0), (left + x - 3, top + y - 719)):
-        step(dx, dy)
-    # A small step, as a hand does. After one jump GNOME doesn't tell a new window of the mouse.
-    step(3, 0)
-    press_mouse(True)
-    press_mouse(False)
-    time.sleep(0.15)
-
-
-def visible():
-    """Whether it is on the screen: dark in the middle, where the desktop is blue."""
-    left, top = place() or (0, 0)
-    image = GdkPixbuf.Pixbuf.new_from_file(photograph("now.png"))
-    at = (top + 250) * image.get_rowstride() + (left + 600) * image.get_n_channels()
-    return left > 0 and max(image.get_pixels()[at : at + 3]) < 40
 
 
 def open_window():

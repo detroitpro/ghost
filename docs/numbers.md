@@ -28,7 +28,7 @@ i5-11600K from 2021, without using a graphics card.
 | Finding the text field with the keyboard | about 0.01 s | not measured |
 | Programs that run | 1 | 2 |
 | Memory for the window with the settings | 13 to 15 MB, only while it is open | 0.33 GB for the desktop app, which always ran |
-| Lines of code, tests included | 11,200 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
+| Lines of code, tests included | 11,800 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
 
 ## How many words are wrong
 

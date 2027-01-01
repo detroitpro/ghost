@@ -18,10 +18,10 @@ check "it runs, and knows its version" "[[ \$('$one' version) =~ ^[0-9]+\.[0-9]+
 check "it finds nothing said yet" "'$one' history 2>&1 | grep -q 'Nothing is kept yet'"
 check "looking things up leaves nothing in the menu" "[[ ! -e $menu ]]"
 check "without a desktop it says what is missing" "[[ \$('$one' 2>&1) == *'no shortcuts for programs'* ]]"
-check "it is in the menu, and starts at login" "grep -qxF 'Exec=\"$one\" window' $menu && grep -qxF 'Exec=\"$one\"' $login"
+check "it is in the menu, and starts at login" "grep -qxF 'Exec=\"$one\" window' $menu && grep -qxF 'Exec=\"$one\" --at-login' $login"
 check "GNOME's helper is there" "[[ -s $HOME/.local/share/gnome-shell/extensions/ghost@heyghost.app/extension.js ]]"
 mv "$one" "$two" && "$two" >/dev/null 2>&1 || true
-check "both follow when the file moves" "grep -qxF 'Exec=\"$two\" window' $menu && grep -qxF 'Exec=\"$two\"' $login"
+check "both follow when the file moves" "grep -qxF 'Exec=\"$two\" window' $menu && grep -qxF 'Exec=\"$two\" --at-login' $login"
 rm "$login" && "$two" >/dev/null 2>&1 || true
 check "whoever doesn't want it at login is left alone" "[[ ! -e $login ]]"
 IN

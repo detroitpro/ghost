@@ -76,10 +76,12 @@ pub fn typing_is_settled(app: str) -> bool needs { std.sys.Env, std.sys.Unix, st
 }
 
 /// Asks the user if we may type, and keeps the answer. The desktop has a window for that. Nothing is typed.
-pub fn ask_typing(app: str, lines: std.sync.Shared<std.sync.Mutex<Lines>>)
+/// `parent` is the window that the question belongs to, as in `Portal`.
+pub fn ask_typing(app: str, parent: str, lines: std.sync.Shared<std.sync.Mutex<Lines>>)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
     let p = Portal.open(app, false)?
     defer Portal.close(move p)
+    p.parent = parent.clone()
     // Asked on a line of its own, so that a dictation can go on meanwhile.
     let answer = match try p.keyboard(.None) {
         .Ok(k) => {

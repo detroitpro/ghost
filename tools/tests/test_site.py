@@ -57,7 +57,7 @@ def test_the_big_numbers_are_the_measured_ones():
         "2.9 GB",
         "39 MB",
         "0.0%",
-        "11,200",
+        "11,800",
         "64,900",
     ):
         assert said in numbers, said

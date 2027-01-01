@@ -5,11 +5,13 @@ namespace linux
 priv const NEVER: u64 = 1 << 62
 
 /// Passes on what happens to the dictation key, until the desktop is gone.
-pub fn watch_key(app: str, key: str, w: Wires)
+pub fn watch_key(app: str, key: str, parent: str, w: Wires)
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { desktop.Refusal } {
     defer w.presses.close()
+    note_key(app, "")
     let p = desktop.Portal.open(app, false)?
     defer desktop.Portal.close(move p)
+    p.parent = parent.clone()
     let bound = p.bind("dictate", "Dictate (hold to talk, or tap)", key, desktop.QUESTION)?
     note_key(app, bound.trigger)
     // One question at a time, and none in the middle of a dictation.
@@ -31,47 +33,65 @@ priv fn note_key(app: str, trigger: str) needs { std.sys.Env, std.sys.Fs, std.sy
 }
 
 /// The key as the window shows it: "F9" for "Press F9". Empty when nobody knows.
-pub fn noted_key(app: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    let words = std.sys.Fs.read_text(key_note(app)) catch { std.sys.IoError { .. } | std.Malformed { .. } => return "" }
-    words.trim().replace("Press ", "")
+pub fn noted_key(app: str) -> str needs { std.sys.Env, std.sys.Fs } { noted(key_note(app)).replace("Press ", "") }
+
+priv fn noted(path: str) -> str needs { std.sys.Fs } {
+    let words = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => return "" }
+    words.trim().clone()
+}
+
+/// How far Ghost is with what it has to ask, for its guide: "keys" when both keys are settled, "all" when typing is, too.
+priv fn step_note(app: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "$app.step") }
+
+pub fn noted_step(app: str) -> str needs { std.sys.Env, std.sys.Fs } { noted(step_note(app)) }
+
+pub fn note_step(app: str, step: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    std.sys.write_text(step_note(app), step) catch { e => std.sys.Stdio.eprintln("the guide won't know how far Ghost is: ${e.kind}") }
 }
 
 @derive(Eq, Show)
 pub enum Wish {
     /// See if we may have Escape. The first time, the desktop asks the user. `key` is the dictation key in its words.
     Ask { key: str }
+    /// Ask if we may type, now that Ghost's guide has said why.
+    AskToType { key: str }
     Take
     GiveBack
 }
 
 /// Escape, for as long as each dictation takes. Ghost works without it, so a desktop that can't, or a user who doesn't
-/// want to, is told once and not asked again.
-pub fn watch_escape(app: str, hello: bool, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
-    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+/// want to, is told once and not asked again. `parent` is the window of the guide, if there is one.
+pub fn watch_escape(app: str, hello: bool, parent: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     let may = true
     while (try w.wanted.recv()) is .Ok(wish) {
-        if !may || wish is .GiveBack { continue }
-        hold_escape("$app.Cancel", w, wish is .Take) catch {
-            desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("Escape: $what"),
-            desktop.Refusal.Missing | desktop.Refusal.No | desktop.Refusal.Twice => {
-                std.sys.Stdio.eprintln("Escape can't stop a dictation here")
-                may = false
-            },
+        if may && wish is .Ask(_) | .Take {
+            hold_escape("$app.Cancel", parent, w, wish is .Take) catch {
+                desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("Escape: $what"),
+                desktop.Refusal.Missing | desktop.Refusal.No | desktop.Refusal.Twice => {
+                    std.sys.Stdio.eprintln("Escape can't stop a dictation here")
+                    may = false
+                },
+            }
         }
-        if wish is .Ask(key) {
-            ask_to_type(app, lines, w)
-            // No more questions from here on.
+        if wish is .Ask(_) { note_step(app, "keys") }
+        // The guide says when the next question is welcome. Without it they come one after another.
+        let now: Option<str> = match wish { .Ask(key) if parent.is_empty() => .Some(key.clone()), .AskToType(key) => .Some(key.clone()), _ => .None }
+        if now is .Some(key) {
+            ask_to_type(app, parent, lines, w)
+            note_step(app, "all")
             if hello { let _ = w.news.send(.Hello(key.clone())) }
         }
     }
 }
 
 /// Our helper writes in most apps. For the others Ghost has to type, and for that the desktop asks once.
-priv fn ask_to_type(app: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
+priv fn ask_to_type(app: str, parent: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     if desktop.typing_is_settled(app) { return }
-    let _ = w.news.send(.Question)
-    desktop.ask_typing(app, lines) catch {
+    // The guide has explained it already, in more words than a bubble has.
+    if parent.is_empty() { let _ = w.news.send(.Question) }
+    desktop.ask_typing(app, parent, lines) catch {
         desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("typing: $what"),
         desktop.Refusal.Missing | desktop.Refusal.No | desktop.Refusal.Twice => std.sys.Stdio.eprintln("Ghost can't type here"),
     }
@@ -79,10 +99,12 @@ priv fn ask_to_type(app: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Line
 }
 
 /// Takes Escape, and unless `hold` gives it back at once.
-priv fn hold_escape(app: str, w: Wires, hold: bool)
+priv fn hold_escape(app: str, parent: str, w: Wires, hold: bool)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { desktop.Refusal } {
     let p = desktop.Portal.open(app, true)?
     defer desktop.Portal.close(move p)
+    // During a dictation nobody is asked any more, and the guide may be gone.
+    if !hold { p.parent = parent.clone() }
     let bound = p.bind("cancel", "Stop dictating (nothing is kept)", "Escape", desktop.QUESTION)?
     while hold && w.wanted.try_recv() is .Err(.Empty) {
         if p.press(bound.session, "cancel", 50 * MS)? == .Some(.Down) { w.escaped.with { p => p.store(true, .Release) } }

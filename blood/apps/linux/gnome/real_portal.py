@@ -10,20 +10,16 @@ from pathlib import Path
 
 from stage import (
     INK,
-    MUTTER,
     PALE,
     PLAY,
     SAID,
-    SESSION,
+    answer,
     below_cursor,
-    call,
     check,
     done,
     focus,
     held,
-    helper,
     hold,
-    keys,
     said,
     start,
     tap,
@@ -33,38 +29,6 @@ from stage import (
 
 # F10 is taken by a shortcut that someone made in Settings, so try.sh has to choose F7.
 ESCAPE, F7 = 1, 65
-
-
-def move(dx, dy):
-    for _ in range(20):
-        call(MUTTER, keys, SESSION, "NotifyPointerMotionRelative", "(dd)", dx / 20, dy / 20)
-
-
-def click(x, y):
-    # By way of the bottom left corner. The top left one opens the overview.
-    move(-4000, 4000)
-    move(x, y - 719)
-    time.sleep(0.2)
-    for down in (True, False):
-        call(MUTTER, keys, SESSION, "NotifyPointerButton", "(ib)", 0x110, down)
-        time.sleep(0.05)
-
-
-def answer(what, *clicks):
-    """Waits for a window that isn't ours and clicks in it, measured from its top right corner."""
-    ours = ("dev.ghost.Fields", None)
-    if not until(lambda: helper("Where")["wm_class"] not in ours, 15):
-        return check(what, False, helper("Where"))
-    time.sleep(0.5)
-    window = helper("Where")
-    x, y, wide, _ = window["focus"]
-    for _ in range(6):  # It isn't always ready for the first click.
-        for left, below in clicks:
-            click(x + wide - left, y + below)
-            time.sleep(0.3)
-        if until(lambda: helper("Where")["window"] != window["window"], 1):
-            return check(what, True)
-    return check(what, False, window)
 
 
 def dictate():

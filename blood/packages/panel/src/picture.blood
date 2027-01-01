@@ -1,38 +1,50 @@
 /// Ghost's window as pixels.
 namespace panel
 
-priv const RED: look.Light = look.Light { r: 1.0, g: 0.231, b: 0.18 }
-priv const DIM: look.Light = look.Light { r: 0.82, g: 0.6, b: 0.553 }
-priv const SOFT: look.Light = look.Light { r: 0.88, g: 0.7, b: 0.665 }
-priv const DEEP: look.Light = look.Light { r: 0.518, g: 0.086, b: 0.059 }
-priv const EDGE: look.Light = look.Light { r: 0.416, g: 0.102, b: 0.082 }
-priv const THREAD: look.Light = look.Light { r: 0.165, g: 0.027, b: 0.024 }
-priv const DARK: look.Light = look.Light { r: 0.07, g: 0.012, b: 0.014 }
+const RED: look.Light = look.Light { r: 1.0, g: 0.231, b: 0.18 }
+const DIM: look.Light = look.Light { r: 0.82, g: 0.6, b: 0.553 }
+const SOFT: look.Light = look.Light { r: 0.88, g: 0.7, b: 0.665 }
+const DEEP: look.Light = look.Light { r: 0.518, g: 0.086, b: 0.059 }
+const EDGE: look.Light = look.Light { r: 0.416, g: 0.102, b: 0.082 }
+const THREAD: look.Light = look.Light { r: 0.165, g: 0.027, b: 0.024 }
+const DARK: look.Light = look.Light { r: 0.07, g: 0.012, b: 0.014 }
 
 /// What is under everything and never changes: the night, and a red glow where Ghost floats.
-pub struct Brush { pub letters: look.Letters, priv tall: look.Letters, priv ground: look.Canvas }
+pub struct Brush {
+    pub letters: look.Letters
+    tall: look.Letters
+    priv ground: look.Canvas
+    /// The same for the guide, where Ghost floats in the middle.
+    guide_ground: Option<look.Canvas>
+}
 
-priv const ALL: look.Box = look.Box { left: 0.0, top: 0.0, width: 760.0, height: 500.0 }
+const ALL: look.Box = look.Box { left: 0.0, top: 0.0, width: 760.0, height: 500.0 }
 
 /// Fails only when a font in the program is broken, which a test would notice.
 pub fn Brush.new() -> Brush fails { text.font.Error, std.Malformed } {
+    let ground = night(100.0, 110.0, 500.0, 400.0)
+    ground.round(look.Box { left: SIDE, top: 1.0, width: 1.0, height: 498.0 }, 0.0, THREAD, 1.0)
+    Brush { letters: look.Letters.new()?, tall: look.Letters.tall()?, ground: move ground, guide_ground: .None }
+}
+
+/// The dark window with a red light at `at_x`, `at_y` that reaches `wide` and `high`.
+fn night(at_x: f32, at_y: f32, wide: f32, high: f32) -> look.Canvas {
     let ground = look.Canvas.sized(WIDTH, HEIGHT)
     ground.round(ALL, 14.0, EDGE, 1.0)
     for y in 1..499i64 {
         for x in 1..759i64 {
             let inside = std.f32.clamp(look.depth(x.to_f32() + 0.5, y.to_f32() + 0.5, look.Box { left: 1.0, top: 1.0, width: 758.0, height: 498.0 }, 13.0) + 0.5, 0.0, 1.0)
-            let (dx, dy) = ((x.to_f32() - 100.0) / 500.0, (y.to_f32() - 110.0) / 400.0)
+            let (dx, dy) = ((x.to_f32() - at_x) / wide, (y.to_f32() - at_y) / high)
             let near = std.f32.clamp(1.0 - std.f32.sqrt(dx * dx + dy * dy), 0.0, 1.0)
             let glow = near * near
             ground.over(x, y, look.Light { r: 0.028 + 0.19 * glow, g: 0.008 + 0.012 * glow, b: 0.012 + 0.008 * glow }, inside)
         }
     }
-    ground.round(look.Box { left: SIDE, top: 1.0, width: 1.0, height: 498.0 }, 0.0, THREAD, 1.0)
-    Brush { letters: look.Letters.new()?, tall: look.Letters.tall()?, ground: move ground }
+    move ground
 }
 
 /// Small capitals with room between them.
-priv fn Brush.caps(mut b: Brush, mut on: look.Canvas, line: str, x: f32, y: i64) {
+fn Brush.caps(mut b: Brush, mut on: look.Canvas, line: str, x: f32, y: i64) {
     let at = x
     for c in line.chars() {
         let one = ""
@@ -42,12 +54,12 @@ priv fn Brush.caps(mut b: Brush, mut on: look.Canvas, line: str, x: f32, y: i64)
     }
 }
 
-priv fn Brush.say(mut b: Brush, mut on: look.Canvas, line: str, x: f32, y: f32, size: f32, colour: look.Light) {
+fn Brush.say(mut b: Brush, mut on: look.Canvas, line: str, x: f32, y: f32, size: f32, colour: look.Light) {
     b.letters.draw(mut on, line, x, y.to_i64(), size, colour, 1.0)
 }
 
 /// A line around a dark box.
-priv fn frame(mut on: look.Canvas, b: look.Box, r: f32, edge: look.Light, fill: look.Light) {
+fn frame(mut on: look.Canvas, b: look.Box, r: f32, edge: look.Light, fill: look.Light) {
     on.round(b, r, edge, 1.0)
     on.round(look.Box { left: b.left + 1.0, top: b.top + 1.0, width: b.width - 2.0, height: b.height - 2.0 }, r - 1.0, fill, 1.0)
 }
@@ -66,9 +78,13 @@ priv fn cross(mut on: look.Canvas, x: f32, y: f32, reach: f32, colour: look.Ligh
 /// Draws the window as it is now.
 pub fn Panel.draw(mut p: Panel, mut b: Brush, mut on: look.Canvas) {
     p.stale = false
+    if p.is_guide() {
+        p.draw_guide(mut b, mut on)
+        return
+    }
     on.pixels = b.ground.pixels.clone()
-    on.ghost(93.0, 84.0, 104.0, p.gaze.x, p.gaze.y)
-    let (title, colour) = match p.page { .Words => ("YOUR WORDS", RED), .Tongues => ("TONGUES", RED), .History => ("WHAT YOU SAID", RED), .Switches => ("SWITCHES", RED) }
+    on.ghost(93.0, 84.0, 104.0, p.gaze.x, p.gaze.y, 1.0)
+    let (title, colour) = match p.page { .Words => ("YOUR WORDS", RED), .Tongues => ("TONGUES", RED), .History => ("WHAT YOU SAID", RED), _ => ("SWITCHES", RED) }
     b.tall.glow(mut on, title, LEFT, 66, 50.0, colour)
     let view = p.view()
     let under = p.under()
@@ -104,6 +120,15 @@ pub fn Panel.draw(mut p: Panel, mut b: Brush, mut on: look.Canvas) {
     }
 }
 
+/// Everything one can click on this page.
+fn Panel.parts_of(p: Panel, mut b: Brush, mut on: look.Canvas) {
+    let under = p.under()
+    for q in p.places() {
+        p.part(mut b, mut on, q, under == .Some(q.spot))
+        if p.by_key && p.focus == .Some(q.spot) && !(q.spot is .Field(_)) { ring(mut on, q.at) }
+    }
+}
+
 /// Where someone is who uses the keyboard.
 priv fn ring(mut on: look.Canvas, b: look.Box) {
     for y in (b.top - 1.0).to_i64()..(b.top + b.height + 1.0).to_i64() {
@@ -129,7 +154,7 @@ priv fn Panel.part(p: Panel, mut b: Brush, mut on: look.Canvas, q: Place, warm: 
                 for i in 0..SIDE.to_i64() { on.round(look.Box { left: i.to_f32(), top: y, width: 1.0, height: q.at.height }, 0.0, RED, 0.3 * (1.0 - i.to_f32() / SIDE)) }
                 on.round(look.Box { left: 1.0, top: y, width: 3.0, height: q.at.height }, 0.0, RED, 1.0)
             }
-            b.say(mut on, match page { .Words => "Words", .Tongues => "Language", .History => "History", .Switches => "Switches" }, 28.0, y + 22.0, 14.5, if here || warm { look.INK } else { DIM })
+            b.say(mut on, match page { .Words => "Words", .Tongues => "Language", .History => "History", _ => "Switches" }, 28.0, y + 22.0, 14.5, if here || warm { look.INK } else { DIM })
         },
         .Key => {
             let wide = std.f32.min(std.f32.max(b.letters.width(p.key, 14.0) + 18.0, 34.0), 84.0)
@@ -139,6 +164,9 @@ priv fn Panel.part(p: Panel, mut b: Brush, mut on: look.Canvas, q: Place, warm: 
             b.say(mut on, "your key", x + wide + 18.0, y + 16.0, 12.0, DIM)
             b.say(mut on, "Change", x + wide + 18.0, y + 31.0, 12.0, if warm { look.INK } else { RED })
         },
+        .Next => button(mut b, mut on, q.at, p.onward(), p.is_ready(), warm),
+        .Skip => b.say(mut on, "Skip", x + (q.at.width - b.letters.width("Skip", WORDS)) / 2.0, y + 25.0, WORDS, if warm { look.INK } else { DIM }),
+        .Helper => if p.helper is .Some(wanted) { b.helper_row(mut on, q.at, wanted, warm) },
         .Close => cross(mut on, x + 16.0, y + 16.0, 5.5, if warm { look.INK } else { DIM }),
         .Field(n) => p.field(mut b, mut on, n, q, warm),
         .AddName => button(mut b, mut on, q.at, "Add", !p.fields[TERM].letters.is_empty(), warm),
@@ -208,7 +236,7 @@ priv fn entry(mut b: Brush, mut on: look.Canvas, y: f32, first: str, second: str
 
 priv fn button(mut b: Brush, mut on: look.Canvas, at: look.Box, word: str, ready: bool, warm: bool) {
     if ready { on.round(at, 8.0, if warm { look.MESSAGE } else { RED }, 1.0) } else { frame(mut on, at, 8.0, if warm { RED } else { DEEP }, DARK) }
-    b.say(mut on, word, at.left + (at.width - b.letters.width(word, WORDS)) / 2.0, at.top + 23.0, WORDS, if ready { look.NIGHT } else { RED })
+    b.say(mut on, word, at.left + (at.width - b.letters.width(word, WORDS)) / 2.0, std.f32.floor(at.top + at.height / 2.0 + 5.5), WORDS, if ready { look.NIGHT } else { RED })
 }
 
 priv fn Panel.field(p: Panel, mut b: Brush, mut on: look.Canvas, n: u64, q: Place, warm: bool) {
@@ -221,7 +249,7 @@ priv fn Panel.field(p: Panel, mut b: Brush, mut on: look.Canvas, n: u64, q: Plac
     let f = p.fields[n]
     let foot = q.at.top + 23.0
     if f.letters.is_empty() {
-        let hint = match n { TERM => "A name", SOUNDS => "What it hears instead", SAY => "You say", WRITE => "Ghost writes", _ => "Look for a word" }
+        let hint = match n { TERM => "A name", SOUNDS => "What it hears instead", SAY => "You say", WRITE => "Ghost writes", TRIAL => "Your words come here", _ => "Look for a word" }
         b.say(mut on, hint, inner.left + (if here { 4.0 } else { 0.0 }), foot, WORDS, look.Light { r: 0.66, g: 0.467, b: 0.435 })
     }
     let before = b.letters.width(f.before().replace("\n", "·"), WORDS)
@@ -261,11 +289,17 @@ priv fn Brush.mark(mut b: Brush, mut on: look.Canvas, line: str, search: str, fo
     }
 }
 
-priv fn Brush.switch_row(mut b: Brush, mut on: look.Canvas, at: look.Box, title: str, more: str, is_on: bool, warm: bool) {
-    if warm { on.round(look.Box { left: at.left, top: at.top, width: at.width, height: at.height - 1.0 }, 8.0, RED, 0.08) }
-    b.say(mut on, title, LEFT, at.top + 28.0, 15.0, look.INK)
-    b.say(mut on, more, LEFT, at.top + 50.0, 13.0, DIM)
-    let s = look.Box { left: RIGHT - 50.0, top: at.top + 22.0, width: 50.0, height: 27.0 }
+/// A switch in the guide, in a box of its own.
+priv fn Brush.helper_row(mut b: Brush, mut on: look.Canvas, at: look.Box, is_on: bool, warm: bool) {
+    frame(mut on, at, 10.0, if warm { RED } else { EDGE }, DARK)
+    b.say(mut on, "Let it walk through walls", at.left + 18.0, at.top + 27.0, 15.0, look.INK)
+    b.say(mut on, "A small helper inside GNOME. Ghost writes faster with it, and in more", at.left + 18.0, at.top + 48.0, 13.0, DIM)
+    b.say(mut on, "programs, any letter there is. It starts when you log in the next time.", at.left + 18.0, at.top + 66.0, 13.0, DIM)
+    toggle(mut on, at.left + at.width - 68.0, at.top + 26.0, is_on)
+}
+
+priv fn toggle(mut on: look.Canvas, x: f32, y: f32, is_on: bool) {
+    let s = look.Box { left: x, top: y, width: 50.0, height: 27.0 }
     if is_on {
         on.round(look.Box { left: s.left - 4.0, top: s.top - 4.0, width: 58.0, height: 35.0 }, 17.5, RED, 0.2)
         on.round(s, 13.5, RED, 1.0)
@@ -274,5 +308,12 @@ priv fn Brush.switch_row(mut b: Brush, mut on: look.Canvas, at: look.Box, title:
         frame(mut on, s, 13.5, DEEP, THREAD)
         on.round(look.Box { left: s.left + 5.0, top: s.top + 5.0, width: 17.0, height: 17.0 }, 8.5, DEEP, 1.0)
     }
+}
+
+priv fn Brush.switch_row(mut b: Brush, mut on: look.Canvas, at: look.Box, title: str, more: str, is_on: bool, warm: bool) {
+    if warm { on.round(look.Box { left: at.left, top: at.top, width: at.width, height: at.height - 1.0 }, 8.0, RED, 0.08) }
+    b.say(mut on, title, LEFT, at.top + 28.0, 15.0, look.INK)
+    b.say(mut on, more, LEFT, at.top + 50.0, 13.0, DIM)
+    toggle(mut on, RIGHT - 50.0, at.top + 22.0, is_on)
     thread(mut on, at.top + at.height - 1.0)
 }

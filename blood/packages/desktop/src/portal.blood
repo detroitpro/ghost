@@ -44,14 +44,20 @@ priv fn refusal(e: dbus.Error) -> Refusal {
 }
 
 /// A connection the portal knows under one app id.
-pub linear struct Portal { priv bus: dbus.Bus, priv count: u64 }
+pub linear struct Portal {
+    priv bus: dbus.Bus
+    priv count: u64
+    /// The window that the desktop's questions belong to, such as "x11:1a00003", so that they open in front of it. Without
+    /// one they may open behind another window.
+    pub parent: str
+}
 
 /// Connects as `app`. A portal from before 1.19 can't be told a name and works it out by itself, which is fine unless
 /// `strict`: two shortcuts under one name would replace each other.
 pub fn Portal.open(app: str, strict: bool) -> Portal
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
     let bus = dbus.Bus.session() catch { e => fail refusal(e) }
-    let p = Portal { bus: move bus, count: 0 }
+    let p = Portal { bus: move bus, count: 0, parent: "" }
     let known = try p.bus.call_within(dbus.Call { to: PORTAL, path: PORTAL_PATH, interface: "org.freedesktop.host.portal.Registry",
         member: "Register", body: [dbus.text(app), dbus.options([])] }, QUIET)
     if known is .Err(e) {
@@ -65,7 +71,7 @@ pub fn Portal.open(app: str, strict: bool) -> Portal
 }
 
 pub fn Portal.close(move p: Portal) needs { std.sys.Net, std.sys.Poll } {
-    let Portal { bus, count: _ } = move p
+    let Portal { bus, count: _, parent: _ } = move p
     let _ = dbus.Bus.close(move bus)
 }
 
@@ -129,7 +135,7 @@ pub fn Portal.bind(mut p: Portal, id: str, says: str, key: str, wait: u64) -> Bo
     let session = p.session(SHORTCUTS)?
     let shortcut = dbus.structure([dbus.text(id), dbus.options([("description", dbus.text(says)), ("preferred_trigger", dbus.text(key))])])
     let bound = try p.request(SHORTCUTS, "BindShortcuts",
-        [.Path(session.clone()), .Array(dbus.List { of: "(sa{sv})", items: [move shortcut] }), dbus.text("")], [], wait)
+        [.Path(session.clone()), .Array(dbus.List { of: "(sa{sv})", items: [move shortcut] }), dbus.text(p.parent)], [], wait)
     let heard = try p.bus.listen("type='signal',sender='$PORTAL',interface='$SHORTCUTS',path='$PORTAL_PATH'")
     if heard is .Err(e) {
         p.end(session)
@@ -199,7 +205,7 @@ pub fn Portal.keyboard(mut p: Portal, again: Option<str>) -> Keyboard needs { st
     if again is .Some(token) { options.push(("restore_token", dbus.text(token))) }
     let started = try {
         let _ = p.request(REMOTE, "SelectDevices", [.Path(session.clone())], move options, QUIET)?
-        p.request(REMOTE, "Start", [.Path(session.clone()), dbus.text("")], [], QUESTION)?
+        p.request(REMOTE, "Start", [.Path(session.clone()), dbus.text(p.parent)], [], QUESTION)?
     }
     match started {
         .Ok(results) => {

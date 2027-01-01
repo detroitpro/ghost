@@ -151,7 +151,7 @@ pub fn take(s: Seat, offer: update.Offer, mine: update.Version) needs { std.sys.
     run_or_fail("pkexec", [PROGRAM, "install", file.clone(), signature.clone()])?
 }
 
-priv fn run_or_fail(program: str, args: Vec<str>) needs { std.sys.Process } fails { Stuck } {
+pub fn run_or_fail(program: str, args: Vec<str>) needs { std.sys.Process } fails { Stuck } {
     let c = std.sys.command(program)
     c.args = args.clone()
     let done = std.sys.Process.run_status(c) catch {
@@ -192,7 +192,7 @@ pub fn install(file: str, signature: str) needs { std.sys.Env, std.sys.Fs, std.s
 /// When to look again, kept in a file so that starting the computer every morning doesn't ask every morning.
 priv fn diary() -> str needs { std.sys.Env } { std.path.join(state(), "look-again-at") }
 
-priv fn state() -> str needs { std.sys.Env } {
+pub fn state() -> str needs { std.sys.Env } {
     std.path.join(std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".local/state"), "ghost")
 }
 
@@ -232,6 +232,10 @@ priv enum Heard {
     Closed
     /// Something else put a new version in place, or chose another language.
     Renewed
+    /// Ghost's guide starts another, because the desktop never answered this one.
+    Leave
+    /// Ghost's guide has explained why Ghost wants to type, so it may ask.
+    AskToType
     Nothing
 }
 
@@ -242,11 +246,12 @@ priv fn hear(mut b: dbus.Bus, id: u32, timeout_ns: u64) -> Heard needs { std.sys
         let left = until - std.num.min(until, std.sys.Clock.now())
         let .Some(m) = b.next(left)? else { return .Nothing }
         if m.kind == .Call {
-            if m.path == OURS && m.member == "Renewed" {
+            let known: Heard = match m.member { "Renewed" => .Renewed, "AskToType" => .AskToType, "Leave" => .Leave, _ => .Nothing }
+            if m.path == OURS && known != .Nothing {
                 b.answer(m, [])?
-                return .Renewed
+                return known
             }
-            b.refuse(m, "org.freedesktop.DBus.Error.UnknownMethod", "Ghost only knows Renewed")?
+            b.refuse(m, "org.freedesktop.DBus.Error.UnknownMethod", "Ghost only knows Renewed, AskToType and Leave")?
         }
         if m.kind != .Signal || m.interface != NOTES || m.body.len() != 2 || m.body[0] != .U32(id) { continue }
         if m.member == "NotificationClosed" { return .Closed }
@@ -258,11 +263,25 @@ priv fn hear(mut b: dbus.Bus, id: u32, timeout_ns: u64) -> Heard needs { std.sys
 priv fn ear_of(app: str) -> str { "app.heyghost.Ghost.${app.replace("-", "_").replace(".", "_")}.New" }
 
 /// Has the Ghost that runs start again, between two dictations. False when none runs.
-pub fn tell(app: str) -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+pub fn tell(app: str) -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } { say(app, "Renewed") }
+
+/// Has it ask the desktop if it may type.
+pub fn let_ask(app: str) -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } { say(app, "AskToType") }
+
+/// Ends the one that waits for its key, and waits until it is gone.
+pub fn send_away(app: str) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let _ = say(app, "Leave")
+    for _ in 0..40u64 {
+        if !desktop.is_running(app) { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+    }
+}
+
+priv fn say(app: str, what: str) -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let told = try {
         let b = dbus.Bus.session()?
         defer dbus.Bus.close(move b)
-        let _ = b.call(dbus.Call { to: ear_of(app), path: OURS, interface: "app.heyghost.Ghost", member: "Renewed" })?
+        let _ = b.call(dbus.Call { to: ear_of(app), path: OURS, interface: "app.heyghost.Ghost", member: what.clone() })?
     }
     told.is_ok()
 }
@@ -286,7 +305,13 @@ pub fn stay_new(app: str, s: Seat, tongue: str, w: Wires)
         // Not in the way of everything else that starts now.
         let wait: i64 = 20
         loop {
-            if hear(mut b, 0, wait.to_u64() * 1_000_000_000)? == .Renewed { break }
+            match hear(mut b, 0, wait.to_u64() * 1_000_000_000)? {
+                .Renewed => break,
+                // There is no dictation without a key, so nothing gets lost.
+                .Leave => std.sys.Process.exit(0),
+                .AskToType => { let _ = w.wanted.send(.AskToType(noted_key(app))) },
+                _ => {},
+            }
             wait = 60 * MINUTE
             if mine is .Some(v) && due() && taste().updates && offer_new(mut b, s, v)? { break }
         }
@@ -319,6 +344,7 @@ priv fn offer_new(mut b: dbus.Bus, s: Seat, mine: update.Version) -> bool
     match hear(mut b, id, DAY.to_u64() * 1_000_000_000)? {
         .Pressed(button) if button != "later" => {},
         .Renewed => return true,
+        .AskToType | .Leave => return false,
         .Pressed(_) | .Closed => {
             look_again_in(LATER)
             return false

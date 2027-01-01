@@ -40,6 +40,8 @@ pub linear struct Window {
     priv keys_op: u8
     priv keys_event: u8
     priv names: Names
+    /// The last key that would do as a shortcut.
+    priv shortcut: str
     /// Where the button went down on the screen, for a drag.
     priv grip: (i16, i16)
     /// What we put on the clipboard.
@@ -55,7 +57,7 @@ priv const STRING: u32 = 31
 pub fn Window.open(o: Options) -> Window needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix } fails { x11.Error } {
     let line = x11.Line.open()?
     let base = line.setup.id_base
-    let w = Window { line: move line, window: base, gc: base + 2, width: o.width, height: o.height, keyboard: Keyboard { syms: [], keys: [], first: 8 }, keys_op: 0, keys_event: 0,
+    let w = Window { line: move line, window: base, gc: base + 2, width: o.width, height: o.height, keyboard: Keyboard { syms: [], keys: [], first: 8 }, shortcut: "", keys_op: 0, keys_event: 0,
         names: Names { close: 0, protocols: 0, clipboard: 0, targets: 0, utf8: 0, pasted: 0, drag: 0, only: 0 }, grip: (0, 0), copied: .None }
     w.prepare(o) catch {
         e => {
@@ -116,6 +118,8 @@ pub fn Window.next(mut w: Window) -> Input needs { std.sys.Net } fails { x11.Err
         x11.wire.CLIENT_MESSAGE => if std.bytes.load_u32_le(e, 8) == w.names.protocols && std.bytes.load_u32_le(e, 12) == w.names.close { return .Close },
         x11.wire.KEY_PRESS => {
             let h = x11.wire.hand(e) catch { e => fail bad(e) }
+            let shortcut = w.keyboard.shortcut(h.which, h.state)
+            if !shortcut.is_empty() { w.shortcut = shortcut }
             let stroke = w.keyboard.stroke(h.which, h.state)
             if stroke != .Nothing { return .Stroke(stroke) }
         },
@@ -141,8 +145,18 @@ pub fn Window.next(mut w: Window) -> Input needs { std.sys.Net } fails { x11.Err
     .Nothing
 }
 
+/// The last key someone pressed that would do as a shortcut, as `Keyboard.shortcut` writes it. Each is given once.
+pub fn Window.take_shortcut(mut w: Window) -> str { std.mem.take(mut w.shortcut) }
+
 /// Takes in what has happened since, without waiting for more.
 pub fn Window.glance(mut w: Window) needs { std.sys.Net } fails { x11.Error } { w.line.sync()? }
+
+/// What the desktop calls this window, so that its questions can open in front of it.
+pub fn Window.name(w: Window) -> str {
+    let name = "x11:"
+    std.text.push_hex_u64(mut name, w.window.to_u64(), 1)
+    name
+}
 
 /// Whether more has happened already. A picture can wait until all of that is known.
 pub fn Window.has_more(w: Window) -> bool { w.line.has_events() }
@@ -195,6 +209,6 @@ priv fn Window.hand_out(mut w: Window, asked: x11.wire.Wanted) needs { std.sys.N
 }
 
 pub fn Window.close(move w: Window) needs { std.sys.Net } {
-    let Window { line, window: _, gc: _, width: _, height: _, keyboard: _, keys_op: _, keys_event: _, names: _, grip: _, copied: _ } = move w
+    let Window { line, window: _, gc: _, width: _, height: _, keyboard: _, keys_op: _, keys_event: _, shortcut: _, names: _, grip: _, copied: _ } = move w
     x11.Line.close(move line)
 }

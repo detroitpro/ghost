@@ -29,8 +29,9 @@ priv fn body(x: f32, y: f32) -> f32 {
 /// Drips from the hem: where, and how long.
 priv const DRIPS: [[f32; 2]; 3] = [[6.65, 3.6], [12.1, 1.8], [17.05, 4.9]]
 
-/// Draws Ghost with its middle at `x`, `y`. Its eyes look towards `at_x`, `at_y`.
-pub fn Canvas.ghost(mut on: Canvas, x: f32, y: f32, size: f32, at_x: f32, at_y: f32) {
+/// Draws Ghost with its middle at `x`, `y`. Its eyes look towards `at_x`, `at_y`, and are as far open as `lids` says: 1 is
+/// as usual, 0 is closed.
+pub fn Canvas.ghost(mut on: Canvas, x: f32, y: f32, size: f32, at_x: f32, at_y: f32, lids: f32) {
     let unit = size / 24.0
     let (left, top) = (x - 12.0 * unit, y - 12.0 * unit)
     let light = 6.0 * unit
@@ -53,10 +54,10 @@ pub fn Canvas.ghost(mut on: Canvas, x: f32, y: f32, size: f32, at_x: f32, at_y: 
     let turn = std.f32.min(far / 160.0, 1.0) * 0.85
     for eye in [9.55f32, 14.45f32] {
         let (cx, cy) = (eye + dx / far * turn, 9.9 + dy / far * turn)
-        for row in (top + (cy - 2.4) * unit).to_i64()..(top + (cy + 2.4) * unit).to_i64() + 1 {
+        for row in (top + (cy - 2.8) * unit).to_i64()..(top + (cy + 2.8) * unit).to_i64() + 1 {
             for column in (left + (cx - 1.6) * unit).to_i64()..(left + (cx + 1.6) * unit).to_i64() + 1 {
                 let (u, v) = ((column.to_f32() + 0.5 - left) / unit, (row.to_f32() + 0.5 - top) / unit)
-                on.over(column, row, INK, std.f32.clamp(0.5 - oval(u, v, cx, cy, 1.25, 2.05) * unit, 0.0, 1.0))
+                on.over(column, row, INK, std.f32.clamp(0.5 - oval(u, v, cx, cy, 1.25, std.f32.max(2.05 * lids, 0.15)) * unit, 0.0, 1.0))
             }
         }
     }

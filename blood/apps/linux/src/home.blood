@@ -20,7 +20,7 @@ priv fn quoted(path: str) -> str {
 priv fn starting(entry: str, path: str) -> str {
     let out = ""
     for line in entry.trim().split("\n") {
-        let more = if line.ends_with(" window") { " window" } else { "" }
+        let more = if line.ends_with(" window") { " window" } else if line.ends_with(" --at-login") { " --at-login" } else { "" }
         out.push(if line.starts_with("Exec=") { "Exec=${quoted(path)}$more\n" } else { "$line\n" })
     }
     out
@@ -59,9 +59,68 @@ pub fn move_in(s: Seat) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
 }
 
+/// Whether someone has used Ghost on purpose. A package is there for everyone on the computer, and who never opened Ghost
+/// must not be asked for keys when they log in.
+pub fn is_known() -> bool needs { std.sys.Env, std.sys.Fs } { is_there(mark("known")) || is_there(taste_file()) }
+
+/// Whether they have been through the guide.
+pub fn is_guided() -> bool needs { std.sys.Env, std.sys.Fs } { is_there(mark("guided")) }
+
+priv fn mark(name: str) -> str needs { std.sys.Env } { std.path.join(state(), name) }
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } }
+
+/// Remembers "known" or "guided".
+pub fn remember(name: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    put(mark(name), "yes\n") catch { e => std.sys.Stdio.eprintln("can't write ${e.path}: ${e.kind}") }
+}
+
+priv const HELPER: str = "ghost@heyghost.app"
+
+pub fn on_gnome() -> bool needs { std.sys.Env } { (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") }
+
+/// Whether GNOME's helper starts with the next login. `.None` when it runs already, or when there is none.
+pub fn helper_waits() -> Option<bool> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let data = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".local/share")
+    let there = [data, "/usr/share"].any({ folder => is_there(std.path.join(folder, "gnome-shell/extensions/$HELPER/metadata.json")) })
+    if !on_gnome() || !there || desktop.has_helper() { return .None }
+    .Some(enabled_helpers().contains("'$HELPER'"))
+}
+
+/// The list of GNOME's extensions that are switched on, as `gsettings` writes it: `['a', 'b']`, or `@as []`.
+priv fn enabled_helpers() -> str needs { std.sys.Process } {
+    let c = std.sys.command("gsettings")
+    c.args = ["get", "org.gnome.shell", "enabled-extensions"]
+    let done: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+    if done is .Some(d) { d.stdout.trim().clone() } else { "" }
+}
+
+/// The same list with the helper in it, or without.
+priv fn with_helper(list: str, on: bool) -> str {
+    let kept: Vec<str> = []
+    for part in list.replace("@as", "").replace("[", "").replace("]", "").split(",") {
+        let name = part.trim().clone()
+        if !name.is_empty() && name != "'$HELPER'" { kept.push(name) }
+    }
+    if on { kept.push("'$HELPER'") }
+    "[${std.text.join(kept, ", ")}]"
+}
+
+/// GNOME only looks for new helpers when someone logs in, so this is a note for then. If it knows the helper, it starts now.
+pub fn switch_helper(on: bool) needs { std.sys.Process } fails { Stuck } {
+    let list = enabled_helpers()
+    if list.is_empty() { fail Stuck { why: "GNOME's settings don't answer" } }
+    run_or_fail("gsettings", ["set", "org.gnome.shell", "enabled-extensions", with_helper(list, on)])?
+}
+
+test "the helper joins the others, and leaves them alone" {
+    assert with_helper("@as []", true) == "['ghost@heyghost.app']" && with_helper("['a@b', 'c@d']", true) == "['a@b', 'c@d', 'ghost@heyghost.app']"
+    assert with_helper("['a@b', 'ghost@heyghost.app']", true) == "['a@b', 'ghost@heyghost.app']" && with_helper("['ghost@heyghost.app']", false) == "[]"
+}
+
 /// What the desktop starts at login. Without a window.
 priv fn login_entry(path: str) -> str {
-    "[Desktop Entry]\nType=Application\nName=Ghost\nExec=${quoted(path)}\nIcon=$NAME\nTerminal=false\nNoDisplay=true\n"
+    "[Desktop Entry]\nType=Application\nName=Ghost\nExec=${quoted(path)} --at-login\nIcon=$NAME\nTerminal=false\nNoDisplay=true\n"
 }
 
 priv fn is_off(entry: str) -> bool {
@@ -109,6 +168,7 @@ test "an entry starts the file wherever it is, whatever it is called" {
     let entry = "[Desktop Entry]\nName=Ghost\nExec=ghost\nIcon=x\n"
     assert starting(entry, "/home/me/Ghost.AppImage") == "[Desktop Entry]\nName=Ghost\nExec=\"/home/me/Ghost.AppImage\"\nIcon=x\n"
     assert starting(starting(entry, "/a"), "/b") == starting(entry, "/b")
+    assert starting("Exec=ghost --at-login", "/a") == "Exec=\"/a\" --at-login\n"
     assert starting("Exec=ghost window", "/a") == "Exec=\"/a\" window\n" && starting("Exec=\"/b\" window", "/a") == "Exec=\"/a\" window\n"
     assert quoted("/a b/100%/$5") == "\"/a b/100%%/\\\\$5\""
 }

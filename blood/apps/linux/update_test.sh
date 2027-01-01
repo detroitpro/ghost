@@ -90,8 +90,8 @@ running() { # The AppImage, on a desktop of its own.
   }
   waits "it asks for the key" seen "binds dictate"
   waits "it is the old one" is 2026.12.20
-  waits "it is in the menu, and starts at login" grep -qxF "Exec=\"$image\"" "$HOME/.local/share/applications/blood-ghost.desktop" \
-    "$HOME/.config/autostart/blood-ghost.desktop"
+  waits "it is in the menu" grep -qxF "Exec=\"$image\" window" "$HOME/.local/share/applications/blood-ghost.desktop"
+  waits "and starts at login" grep -qxF "Exec=\"$image\" --at-login" "$HOME/.config/autostart/blood-ghost.desktop"
   waits "it notices a new version and says so" seen "Ghost 2027.1.0 is here"
   portal Press dictate true >/dev/null
   waits "someone dictates meanwhile" grep -q Listening "$work/log"

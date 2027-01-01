@@ -18,6 +18,9 @@ pub struct Wires {
     /// From the microphone to the reader, and what was said.
     sounds: std.sync.Channel<Sound>
     words: std.sync.Channel<ghost.Words>
+    /// To the one who reads while someone still talks, and back.
+    looks: std.sync.Channel<Look>
+    seen: std.sync.Channel<Seen>
     /// To the clipboard, and whether it worked.
     copies: std.sync.Channel<ghost.Words>
     copied: std.sync.Channel<bool>
@@ -35,7 +38,7 @@ pub fn Wires.new() -> Wires {
     Wires { presses: std.sync.Channel.unbounded(), renewed: std.sync.Shared.new_atomic<bool>(false), finger: std.sync.Shared.new_mutex<ghost.Finger>(ghost.Finger.new()),
         wanted: std.sync.Channel.unbounded(), escaped: std.sync.Shared.new_atomic<bool>(false), orders: std.sync.Channel.unbounded(),
         says: std.sync.Channel.unbounded(), loud: std.sync.Shared.new_atomic<u32>(0), sounds: std.sync.Channel.unbounded(),
-        words: std.sync.Channel.unbounded(), copies: std.sync.Channel.unbounded(), copied: std.sync.Channel.unbounded(), holding: std.sync.Shared.new_atomic<bool>(false), kept: std.sync.Channel.unbounded(),
+        words: std.sync.Channel.unbounded(), looks: std.sync.Channel.unbounded(), seen: std.sync.Channel.unbounded(), copies: std.sync.Channel.unbounded(), copied: std.sync.Channel.unbounded(), holding: std.sync.Shared.new_atomic<bool>(false), kept: std.sync.Channel.unbounded(),
         quiet: std.sync.Channel.unbounded(), news: std.sync.Channel.unbounded() }
 }
 
@@ -64,7 +67,7 @@ pub fn Wires.hang_up(w: Wires) {
 }
 
 pub fn Wires.release(move w: Wires) {
-    let Wires { presses, renewed, finger, wanted, escaped, orders, says, loud, sounds, words, copies, copied, holding, kept, quiet, news } = move w
+    let Wires { presses, renewed, finger, wanted, escaped, orders, says, loud, sounds, words, looks, seen, copies, copied, holding, kept, quiet, news } = move w
     std.sync.Channel.release(move presses)
     std.sync.Shared.release_atomic(move renewed)
     std.sync.Shared.release_mutex(move finger)
@@ -75,6 +78,8 @@ pub fn Wires.release(move w: Wires) {
     std.sync.Shared.release_atomic(move loud)
     std.sync.Channel.release(move sounds)
     std.sync.Channel.release(move words)
+    std.sync.Channel.release(move looks)
+    std.sync.Channel.release(move seen)
     std.sync.Channel.release(move copies)
     std.sync.Channel.release(move copied)
     std.sync.Shared.release_atomic(move holding)

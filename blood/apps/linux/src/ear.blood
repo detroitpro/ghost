@@ -78,23 +78,74 @@ test "an array's own clean voice is taken alone" {
     assert voice_channel(pulse.wire.Device { channels: 1, ..array.clone() }).is_none()
 }
 
-/// Reads along, and gives all the words at the end.
-pub fn read(m: tinyasr.Model, v: tinyasr.Vad, w: Wires)
+/// What someone has said so far, to be read while they go on. `turn` says in which dictation.
+pub struct Look { turn: u64, glimpse: tinyasr.Glimpse }
+
+/// What was read in it.
+pub struct Seen { turn: u64, stretch: u64, end: u64, words: ghost.Words }
+
+/// Reads glimpses, one at a time. In a task of its own, so that the one that gathers the sound never waits for it.
+pub fn glance(m: tinyasr.Model, w: Wires) needs { std.tasks.Tasks } {
+    while (try w.looks.recv()) is .Ok(l) {
+        let spent = tinyasr.Spent {}
+        let words = ghost.Words.of(m.read(l.glimpse.sound, mut spent))
+        let _ = w.seen.send(Seen { turn: l.turn, stretch: l.glimpse.stretch, end: l.glimpse.end, words })
+    }
+}
+
+/// A glimpse that is being read, and when it was sent: how much sound there was by then.
+@derive(Copy)
+priv struct Away { turn: u64, stretch: u64, end: u64, since: u64 }
+
+/// Reads along, shows what it has, and gives all the words at the end.
+pub fn read(m: tinyasr.Model, v: tinyasr.Vad, tongue: str, w: Wires)
     needs { std.tasks.Tasks } {
     let d = tinyasr.Dictation.new()
+    let turn: u64 = 0
+    let away: Option<Away> = .None
+    // Until there is this much sound, it has looked often enough.
+    let rest: u64 = 0
+    let shown = ghost.Taste { tongue: tongue.clone() }
     while (try w.sounds.recv()) is .Ok(sound) {
         match sound {
-            .Begin | .Forget => { d = tinyasr.Dictation.new() },
+            .Begin | .Forget => {
+                d = tinyasr.Dictation.new()
+                turn += 1
+                rest = 0
+            },
             .Piece(samples) => {
                 d.add(v, [x.to_f32() / 32768.0 for x in samples])
-                if d.read_ready(m) { let _ = w.news.send(.Words(ghost.Words.of(d.text).polish(ghost.Taste {}))) }
+                let news = false
+                while w.seen.try_recv() is .Ok(s) {
+                    // Twice as long as it took: as in the original, so two thirds of the time it does nothing.
+                    if away is .Some(a) && s.turn == turn { rest = d.heard() + 2 * (d.heard() - std.num.min(a.since, d.heard())) }
+                    away = .None
+                    if s.turn == turn {
+                        d.glimpsed(s.stretch, s.end, s.words.reveal().to_owned())
+                        news = true
+                    }
+                }
+                if d.read_ready(m) { news = true }
+                if away.is_none() && d.glimpse(d.heard() < rest) is .Some(g) {
+                    away = .Some(Away { turn, stretch: g.stretch, end: g.end, since: d.heard() })
+                    let _ = w.looks.send(Look { turn, glimpse: g })
+                }
+                if news { let _ = w.news.send(.Words(ghost.Words.of(d.so_far()).polish(shown))) }
             },
             .End => {
+                // A glimpse that has everything is nearly done. Reading it all again would take longer.
+                while away is .Some(a) && a.turn == turn && d.is_all(a.stretch, a.end) {
+                    let s = w.seen.recv() catch { std.sync.ChannelClosed => break }
+                    away = .None
+                    if s.turn == turn { d.glimpsed(s.stretch, s.end, s.words.reveal().to_owned()) }
+                }
                 let _ = w.words.send(ghost.Words.of(d.finish(m)))
                 d = tinyasr.Dictation.new()
+                turn += 1
             },
         }
     }
+    w.looks.close()
     w.words.close()
 }
 

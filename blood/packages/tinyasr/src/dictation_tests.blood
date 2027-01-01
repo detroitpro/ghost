@@ -48,3 +48,35 @@ test "nobody speaking gives nothing to read" { assert without_silence(count_up(5
 test "the end of the sound isn't lost when it isn't a whole chunk" {
     assert without_silence(count_up(20 * 512 + 100), pattern([20])).len() == 20 * 512 + 100
 }
+
+/// A dictation whose sound is silence, but whose speech is as `parts` say.
+priv fn said(parts: [u64]) -> Dictation {
+    let speech = pattern(parts)
+    Dictation { sound: Vec.filled(speech.len() * CHUNK, 0.0), speech, ..Dictation.new() }
+}
+
+test "a glimpse is taken when there is something new, and not twice" {
+    let d = said([8])
+    assert d.glimpse(false).is_none()
+    d.speech.append_move(pattern([14]))
+    d.sound.append_move(Vec.filled(14 * CHUNK, 0.0))
+    assert d.glimpse(true).is_none() && d.glimpse(false) is .Some(g) && g.end == 22 && g.stretch == 0
+    assert d.glimpse(false).is_none()
+    // Then they stop, which is worth a look even for someone who is tired.
+    d.speech.append_move(pattern([3, 6]))
+    d.sound.append_move(Vec.filled(9 * CHUNK, 0.0))
+    assert d.glimpse(true) is .Some(last) && last.end == 31
+    assert d.is_all(0, 31) && !d.is_all(0, 22) && !d.is_all(1, 31)
+}
+
+test "what was read in a glimpse counts only for its own stretch, and only if it is all" {
+    let d = said([40, 10])
+    d.text = "First."
+    d.glimpsed(1, 50, "not mine")
+    assert d.so_far() == "First."
+    d.glimpsed(0, 50, "Second.")
+    assert d.so_far() == "First. Second"
+    assert silent(d.speech, 50, 50) && silent(d.speech, 45, 50) && !silent(d.speech, 41, 50) && !silent(d.speech, 20, 50)
+    // A cut before the end of a glimpse: what was said after it isn't part of the stretch.
+    assert !silent(pattern([40, 10, 30]), 80, 45)
+}

@@ -39,6 +39,7 @@ Ghost looks for a new version once a day and asks before it takes one.
 
 - **Hold F9**, talk, let go. Or tap it, talk as long as you like, and tap again. **Escape** drops it.
 - Where Ghost can't write, the words are on your clipboard. Without GNOME's helper that is also so for letters such as ß, é or ж. In password fields it does nothing at all.
+- **The bubble shows your words while you talk.** They may still change until you let go.
 - "Um", "uh" and stutters are left out.
 - Music pauses and the speaker is muted while you talk.
 

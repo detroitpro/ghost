@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Reads a recording with the real model. feathers.pcm is from Google's FLEURS (en_us, test), CC BY 4.0.
+# Reads a recording with the real model. feathers.pcm and graffiti.pcm are from Google's FLEURS
+# (en_us and ru_ru, test), CC BY 4.0.
 # Downloads the models once (35 MB) to ~/.cache/ghost/blood.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,4 +24,7 @@ for voice in "" "$cache/silero_vad.onnx"; do # In one go, and read along as in a
   got=$("$work/read_try" "$cache/en-ru-uk.tzf" ${voice:+"$voice"} "$here/feathers.pcm" | cut -f4)
   if [[ $got == "$want" ]]; then echo "ok   $got"; else echo "FAIL $got"; failed=1; fi
 done
+got=$("$work/read_try" "$cache/en-ru-uk.tzf:ru" "$here/graffiti.pcm" | cut -f4)
+want="Не оскверняйте это место, нанося или выцарапывая граффити на объекты вокруг."
+if [[ $got == "$want" ]]; then echo "ok   $got"; else echo "FAIL $got"; failed=1; fi
 exit "$failed"

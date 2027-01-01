@@ -34,7 +34,7 @@ Ghost looks for a new version once a day and asks before it takes one.
 ## Use it
 
 - **Hold F9**, talk, let go. Or tap it, talk as long as you like, and tap again. **Escape** drops it.
-- Where Ghost can't write, the words are on your clipboard. In password fields it does nothing at all.
+- Where Ghost can't write, the words are on your clipboard. Without GNOME's helper that is also so for letters such as ß, é or ж. In password fields it does nothing at all.
 - "Um", "uh" and stutters are left out.
 - Music pauses and the speaker is muted while you talk.
 
@@ -45,8 +45,10 @@ before, and choose how long it is kept. In a terminal, `blood-ghost history plan
   <img src="docs/screenshots/window.png" width="760" alt="Ghost's window: names it should know, and short words for long texts">
 </p>
 
-So far it reads English, with a [TinyASR](https://github.com/dkaraush/tinyasr) model by Telegram. Ghost isn't
-connected with Telegram.
+It reads **English, Spanish, French, German, Italian, Portuguese, Polish, Czech, Slovak, Russian, Ukrainian, Turkish,
+Azerbaijani, Indonesian and Malay**, one at a time. Choose yours in the window. All but English, Russian and Ukrainian are
+fetched once, about 32 MB, and then work without the internet. Ghost uses [TinyASR](https://github.com/dkaraush/tinyasr) models
+by Telegram. It isn't connected with Telegram.
 
 **Gone on purpose:** Tidy, which sent the text to an AI service, and the tray icon.
 The last version that had them is [2026.12.12](https://github.com/detroitpro/ghost/releases/tag/v2026.12.12).
@@ -57,6 +59,7 @@ The last version that had them is [2026.12.12](https://github.com/detroitpro/gho
 |---|---|
 | `~/.local/share/ghost/history` | what you said in the last 7 days, as text. Never as sound, never from a password field. "Keep it: not at all" in the window keeps none |
 | `~/.config/ghost/taste.json` | your settings |
+| `~/.local/share/ghost/tongues` | the languages you fetched |
 | the desktop's keyring | the permission to type |
 
 **To remove Ghost:** `sudo apt remove blood-ghost`, or delete the AppImage,

@@ -9,7 +9,7 @@ priv fn number(s: str, fallback: u64) -> u64 { std.num.parse_u64(s) catch { std.
 priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { pulse.Error, tinyasr.TzfError, tinyasr.VadError, std.sys.IoError } {
     let args = std.os.args()
-    let m = tinyasr.Model.load(std.sys.Fs.read(args.get_cloned(0) ?? "")?)?
+    let m = tinyasr.Model.load(std.sys.Fs.read(args.get_cloned(0) ?? "")?, "")?
     let v = tinyasr.Vad.load(std.sys.Fs.read(args.get_cloned(1) ?? "")?)?
     let s = pulse.Sound.open("Ghost")?
     defer pulse.Sound.close(move s)

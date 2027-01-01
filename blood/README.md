@@ -63,15 +63,22 @@ CI runs all of it except the four GNOME tests. They need GNOME Shell, so run the
 `overlay`, `window` after changing that or `panel`, the other two of `linux` after changing `ghost`, `desktop` or `linux`. Run
 them one after another: each takes many of the file watchers that one user may have.
 
+## Languages
+
+Ghost has to be told which language to expect. `blood-ghost learn de`, or a click in its window, fetches the speech model for it
+once (31 to 32 MB, from TinyASR's repository, checked by its SHA-256) and starts Ghost again with it. It is kept in
+`~/.local/share/ghost/tongues`. `apps/linux/src/tongues.blood` has the list.
+
 ## Names, snippets and "um"
 
-"Um", "uh" and stutters are left out. The rest is in Ghost's window, which keeps it in `~/.config/ghost/taste.json`. A change
+"Um", "uh" and stutters are left out, in English. Each language has its own list, for "um" is a word in German. The rest is in Ghost's window, which keeps it in `~/.config/ghost/taste.json`. A change
 counts from the next dictation on, there or in the file:
 
 ```json
 {
   "dictionary": [{ "term": "PostgreSQL", "sounds_like": ["post gress"] }],
   "snippets": [{ "say": "my email", "write": "me@example.com" }],
+  "tongue": "en",
   "keep_fillers": false,
   "history_days": 7,
   "quiet": true,

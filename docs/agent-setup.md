@@ -52,5 +52,8 @@ and in first. A GNOME without `gnome-extensions` works without it.
 Ask them to start **Ghost** from the menu. Its window opens, and the desktop asks two things: for the key, and whether Ghost may type ("Remote Desktop").
 Both need a yes. Then they click into a text field, hold the key, talk, and let go.
 
+Ask which language they dictate in. If it isn't English, they choose it under "Language" in the window, or `blood-ghost learn de` does
+it. `blood-ghost learn` alone lists them. Most are fetched from GitHub, about 32 MB.
+
 Tell them where things are: names, short words for long texts, past dictations and the switches are in Ghost's window, which opens from
 the menu. It keeps them in `~/.config/ghost/taste.json`.

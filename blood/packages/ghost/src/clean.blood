@@ -2,8 +2,19 @@
 /// could end a line. No model, no waiting.
 namespace ghost
 
-/// Said while thinking, never meant as text. In capitals they mean something else: ER is a hospital.
-priv const FILLERS: [str; 12] = ["um", "umm", "uh", "uhh", "uhm", "er", "erm", "hmm", "hm", "mmm", "эм", "ммм"]
+/// Said while thinking, never meant as text, in any language. In capitals they mean something else: ER is a hospital.
+priv const FILLERS: [str; 8] = ["umm", "uhh", "uhm", "hmm", "hm", "mmm", "эм", "ммм"]
+
+/// And these only in one. In German "um" and "er" are words, and in Portuguese "um" is "one".
+priv fn fillers_of(tongue: str) -> Vec<str> {
+    match tongue {
+        "en" => ["um", "uh", "er", "erm"],
+        "de" => ["äh", "ähm", "öhm"],
+        "fr" => ["euh"],
+        "it" => ["ehm"],
+        _ => [],
+    }
+}
 
 /// A word said this often in a row is kept once. Twice stays: "that that" and "had had" are English.
 priv const STUTTER: u64 = 3
@@ -27,11 +38,12 @@ priv fn Token.of(t: str) -> Token {
     }
 }
 
-priv fn Token.is_filler(t: Token) -> bool {
+priv fn Token.is_filler(t: Token, more: [str]) -> bool {
     let shouted = t.word.len() > 1 && t.word == std.text.upper(t.word)
     let word = std.text.lower(t.word)
     let any = false
     for f in FILLERS { any = any || f == word }
+    for f in more { any = any || f == word }
     any && !shouted
 }
 
@@ -61,12 +73,12 @@ priv fn only_marks(s: str) -> bool {
     !s.is_empty()
 }
 
-priv fn without_fillers(tokens: Vec<Token>) -> Vec<Token> {
+priv fn without_fillers(tokens: Vec<Token>, more: [str]) -> Vec<Token> {
     let out: Vec<Token> = []
     // The capital of a sentence that began with a filler goes to the next word.
     let raise = false
     for t in tokens {
-        if !t.is_filler() {
+        if !t.is_filler(more) {
             let kept = t.clone()
             if raise && !kept.word.is_empty() {
                 kept.raise()
@@ -107,8 +119,8 @@ priv fn without_stutter(tokens: Vec<Token>) -> Vec<Token> {
     out
 }
 
-/// Cleans up what was heard. Empty when nothing but fillers is left.
-pub fn clean(heard: str) -> str {
+/// Cleans up what was heard in the language `tongue`. Empty when nothing but fillers is left.
+pub fn clean(heard: str, tongue: str) -> str {
     let tokens: Vec<Token> = []
     for t in heard.split(" ") {
         if t.is_empty() { continue }
@@ -117,7 +129,7 @@ pub fn clean(heard: str) -> str {
         if only_marks(t) && last > 0 && !tokens[last - 1].word.is_empty() { tokens[last - 1].after.push(t) } else { tokens.push(Token.of(t)) }
     }
     let out = ""
-    for t in without_stutter(without_fillers(tokens)) {
+    for t in without_stutter(without_fillers(tokens, fillers_of(tongue))) {
         if !out.is_empty() && !(t.word.is_empty() && only_marks(t.before)) { out.push(" ") }
         out.push(t.before)
         out.push(t.word)

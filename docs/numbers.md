@@ -28,7 +28,7 @@ i5-11600K from 2021, without using a graphics card.
 | Finding the text field with the keyboard | about 0.01 s | not measured |
 | Programs that run | 1 | 2 |
 | Memory for the window with the settings | 13 to 15 MB, only while it is open | 0.33 GB for the desktop app, which always ran |
-| Lines of code, tests included | 10,700 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
+| Lines of code, tests included | 11,200 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
 
 ## How many words are wrong
 
@@ -41,8 +41,15 @@ Public recordings of people reading aloud. Names, numbers and spelling count as 
 | 56 of those, from the news | 8.0% | 6.2% with Parakeet, compressed to 8 bits |
 | 115 in English | 8.4% | 9.5% with TinyASR's own program |
 
-Ghost reads English only, although the model knows Russian and Ukrainian too. A second model, for English, Spanish, Italian and
-Portuguese, has 9.2% wrong in English.
+A second model, for English, Spanish, Italian and Portuguese, has 9.2% wrong in English.
+
+The other languages, in a small test: 12 recordings from the news each, 200 to 360 words, so a few points up or down are luck.
+
+| | | | | |
+|---|---|---|---|---|
+| Spanish 3.4% | Russian 4.5% | German 4.8% | Polish 5.6% | Slovak 5.8% |
+| Indonesian 5.9% | Ukrainian 6.1% | Italian 6.3% | Portuguese 7.0% | Azerbaijani 7.3% |
+| Czech 7.6% | Turkish 9.4% | French 9.8% | Malay 11.2% | English 6.4% |
 
 ## Don't say yet
 
@@ -50,7 +57,7 @@ Portuguese, has 9.2% wrong in English.
   the text, in real use, and the Blood version was measured with 26 programs competing for 12 threads.
 - **That it is as accurate as Parakeet.** It isn't: about 8 words in 100 are wrong against 6. The Rust version uses the full-size
   Parakeet, which wasn't tested on these recordings.
-- **Anything about other languages, or about other apps.** Nobody measured it.
+- **Anything about other apps.** Nobody measured it.
 - **"Ghost never uses the internet."** It looks for new versions. What never leaves is your voice and your words.
 - **"50 times less"** counts the speech model. The program alone is 11 times smaller.
 

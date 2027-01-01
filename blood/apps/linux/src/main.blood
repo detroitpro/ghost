@@ -12,6 +12,15 @@ pub enum Do {
         @cli.Command(help: "The name the desktop knows the Ghost by that runs", default: "blood-ghost")
         app: str,
     }
+    /// Listen for another language from now on: `blood-ghost learn de`. Without one it says which there are.
+    Learn {
+        @cli.Command(positional: true, help: "Such as de", default: "")
+        tongue: str,
+        @cli.Command(help: "The name the desktop knows the Ghost by that runs", default: "blood-ghost")
+        app: str,
+        @cli.Command(help: "Only get what is missing for it")
+        only_fetch: bool,
+    }
     /// Look up past dictations: `blood-ghost history plan` finds those with "plan" in them.
     History {
         @cli.Command(positional: true, help: "Words to look for. The newest come last")
@@ -55,7 +64,7 @@ pub struct Options {
 
 /// Dictation after dictation, until the desktop goes away or takes the key back. Says why it stopped. When a new
 /// version is in place, it goes on as that one and never comes back.
-priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, v: tinyasr.Vad) -> desktop.Refusal
+priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, tongue: str, v: tinyasr.Vad) -> desktop.Refusal
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { desktop.Refusal } {
     let lines = std.sync.Shared.new_mutex<desktop.Lines>(desktop.Lines.open(o.app)?)
@@ -74,7 +83,7 @@ priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, v: tinyasr.Vad) -> d
         let paper = fork { keep_clipboard(w) }
         let float = fork { float(w) }
         let past = fork { keep_history(w) }
-        let new = fork { stay_new(o.app, s, w) }
+        let new = fork { stay_new(o.app, s, tongue, w) }
         provide { desktop.Objects.Live(screen), desktop.Linux(lines), Keys(w), Cancel(w), Ear(w), Quiet(w), Paper(w), Bubble(w), TasteFile, Past(w) } {
             loop {
                 let outcome = ghost.once()
@@ -110,10 +119,10 @@ priv const SECOND: i64 = 1_000_000_000
 
 /// Puts the new version in place of this program, with the same words it was started with.
 priv fn start_again(s: Seat, said: Vec<str>) needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Stdio } {
-    let path = if s is .AppImage(image) { image.clone() } else { PROGRAM }
+    let path = me(s)
     let words: Vec<str> = [path.clone()]
     words.append_move(said.clone())
-    // Whoever just updated wants to see that it worked.
+    // Whoever just updated, or chose another language, wants to see that it worked.
     if !words.contains("--hello") { words.push("--hello") }
     std.sys.exec_replace(path, words, std.sys.Env.snapshot()) catch { e => std.sys.Stdio.eprintln("ghost: can't start the new version: $e") }
     std.sys.Process.exit(1)
@@ -124,12 +133,13 @@ priv fn run(o: Options, said: Vec<str>) -> u8
     fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
     let s = seat()
     move_in(s)
-    let m = tinyasr.Model.load(std.sys.Fs.read(if o.model.is_empty() { std.path.join(share(s), "en-ru-uk.tzf") } else { o.model })?)?
+    let tongue = taste().tongue
+    let m = model(s, tongue, o.model)?
     let v = tinyasr.Vad.load(std.sys.Fs.read(if o.voice.is_empty() { std.path.join(share(s), "silero_vad.onnx") } else { o.voice })?)?
     let pause: i64 = SECOND
     loop {
         let begin = std.sys.Clock.now()
-        let why = serve(o, said, m, v) catch { e => e }
+        let why = serve(o, said, m, tongue, v) catch { e => e }
         // The longer it doesn't work, the less often we try. After a good minute it's a new problem.
         pause = if std.sys.Clock.now() - begin > 60_000 * MS { SECOND } else { std.num.min(pause * 2, 30 * SECOND) }
         match why {
@@ -164,6 +174,7 @@ pub fn main() -> u8 {
                 match what {
                     .Listen(options) => run(options, said)?,
                     .Window { app } => open_window(app),
+                    .Learn { tongue, app, only_fetch } => learn(tongue, app, only_fetch)?,
                     .History { words, most, clear } => {
                         if clear { forget_all()? } else { look_up(spaced(words), most)? }
                         0

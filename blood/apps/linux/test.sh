@@ -84,3 +84,18 @@ muted yes
 start
 muted no
 echo "ok   it gets its sound back after Ghost died while it was muted, too"
+# Another language of the same file. What `learn` says goes to people, what the running Ghost does is what counts.
+"$work/ghost" learn ru --app ghost-test 2>/dev/null
+for _ in $(seq 100); do (($(portal Seen | grep -o "binds dictate" | wc -l) > 2)) && break; sleep 0.1; done
+sleep 0.5
+portal Press dictate true >/dev/null
+for _ in $(seq 50); do [[ $(tail -1 "$work/ghost.log") == *Listening* ]] && break; sleep 0.1; done
+pacat --raw --format=s16le --rate=16000 --channels=1 --device=made_up "$here/../read_try/graffiti.pcm"
+portal Press dictate false >/dev/null
+# These letters aren't on an American keyboard, so they can't be typed one by one. Without a screen there is no clipboard
+# either, but what was said is in the history.
+for _ in $(seq 100); do kept=$("$work/ghost" history граффити 2>/dev/null) && [[ -n $kept ]] && break; sleep 0.1; done
+if [[ $kept == *"нанося или выцарапывая граффити"* ]]; then echo "ok   after \`learn ru\` it reads Russian"
+else echo "FAIL $kept"; cat "$work/ghost.log"; exit 1; fi
+if "$work/ghost" learn klingon >/dev/null 2>&1; then echo "FAIL it says it knows Klingon"; exit 1; fi
+echo "ok   and it admits that it doesn't know Klingon"

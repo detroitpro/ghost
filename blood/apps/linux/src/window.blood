@@ -21,7 +21,7 @@ priv fn be_window(app: str)
     let brush = panel.Brush.new() catch {
         std.Malformed { .. } | text.font.Error { .. } => fail .Broken("the font"),
     }
-    let p = panel.Panel { version: if version(s) is .Some(v) { v.name() } else { "" }, login: starts_at_login() }
+    let p = panel.Panel { version: if version(s) is .Some(v) { v.name() } else { "" }, login: starts_at_login(), tongues: offered(s) }
     // With a mistake in the file nothing is written over it.
     let broken = ""
     p.taste = read_taste() catch { Mistake { what } => {
@@ -34,10 +34,32 @@ priv fn be_window(app: str)
     defer window.Window.close(move w)
     let on = look.Canvas.sized(panel.WIDTH, panel.HEIGHT)
     loop {
-        let wish = p.on(mut brush.letters, w.next()?)
+        if !p.fetching.is_empty() {
+            std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            w.glance()?
+            match fetched(s, p.fetching) {
+                .Part(share) => p.progress(share),
+                .Done => {
+                    speak(mut p, app, p.fetching.clone(), broken)
+                    p.fetching = ""
+                    p.tongues = offered(s)
+                },
+                .No(why) => {
+                    p.fetching = ""
+                    p.note = why.clone()
+                    p.stale = true
+                },
+            }
+        }
+        // Without this it would wait for the mouse while there is something to show.
+        let wish: Option<panel.Wish> = if p.fetching.is_empty() || w.has_more() { p.on(mut brush.letters, w.next()?) } else { .None }
         match wish {
             .Some(.Save) => {
                 if broken.is_empty() { write_taste(p.taste) catch { e => p.note = "Not kept: ${e.path}: ${e.kind}" } } else { p.note = broken.clone() }
+            },
+            .Some(.Tongue(code)) => if fetched(s, code) == .Done { speak(mut p, app, code, broken) } else {
+                p.fetching = code.clone()
+                start(me(s), ["learn", code.clone(), "--only-fetch"])
             },
             .Some(.Search) => search(mut p, mut brush.letters),
             .Some(.Copy(words)) => w.put_on_clipboard(words)?,
@@ -70,8 +92,20 @@ priv fn be_window(app: str)
     }
 }
 
+/// Ghost listens for this language from now on.
+priv fn speak(mut p: panel.Panel, app: str, code: str, broken: str) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    p.stale = true
+    if !broken.is_empty() {
+        p.note = broken.clone()
+        return
+    }
+    p.taste.tongue = code.clone()
+    write_taste(p.taste) catch { e => p.note = "Not kept: ${e.path}: ${e.kind}" }
+    let _ = tell(app)
+}
+
 /// The file that starts this Ghost.
-priv fn me(s: Seat) -> str needs { std.sys.Process } {
+pub fn me(s: Seat) -> str needs { std.sys.Process } {
     match s {
         .AppImage(path) => path.clone(),
         .Package => PROGRAM,

@@ -1,0 +1,143 @@
+/// The languages Ghost can listen for. It has to be told which, and a file holds a few of them. The first file comes with
+/// Ghost. The others are fetched once, and only used when they are exactly the files we tried.
+namespace linux
+
+pub struct Tongue { code: str, name: str, file: str }
+
+/// A speech model as TinyASR offers it: packed, with its size in bytes and its SHA-256.
+priv struct Ears { file: str, bytes: u64, sum: str }
+
+priv const FIRST_EARS: str = "en-ru-uk"
+
+/// TinyASR's repository at one commit, so what is behind an address never changes.
+priv const EARS_FROM: str = "https://github.com/dkaraush/tinyasr/raw/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/"
+
+priv const EARS: [Ears; 5] = [
+    Ears { file: "en-es-it-pt", bytes: 32_201_841, sum: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20" },
+    Ears { file: "fr-de", bytes: 32_274_593, sum: "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226" },
+    Ears { file: "pl-cs-sk", bytes: 31_813_790, sum: "571550b959e5214de3d8426db75cf108eda63bb532795200c32f0838fbb91849" },
+    Ears { file: "tr-az", bytes: 31_313_514, sum: "84120b4649fa4d0d44888ef149d03cac9e4cdfd895d3dd17739f07cc63c85f67" },
+    Ears { file: "id-ms", bytes: 31_307_751, sum: "6182c427226c7ac59e92690fb86cde8414eba8ecb41af1d048bfb19d0e552756" },
+]
+
+/// Each in its own words.
+pub fn tongues() -> Vec<Tongue> {
+    [
+        Tongue { code: "en", name: "English", file: FIRST_EARS },
+        Tongue { code: "es", name: "Español", file: "en-es-it-pt" },
+        Tongue { code: "fr", name: "Français", file: "fr-de" },
+        Tongue { code: "de", name: "Deutsch", file: "fr-de" },
+        Tongue { code: "it", name: "Italiano", file: "en-es-it-pt" },
+        Tongue { code: "pt", name: "Português", file: "en-es-it-pt" },
+        Tongue { code: "pl", name: "Polski", file: "pl-cs-sk" },
+        Tongue { code: "cs", name: "Čeština", file: "pl-cs-sk" },
+        Tongue { code: "sk", name: "Slovenčina", file: "pl-cs-sk" },
+        Tongue { code: "ru", name: "Русский", file: FIRST_EARS },
+        Tongue { code: "uk", name: "Українська", file: FIRST_EARS },
+        Tongue { code: "tr", name: "Türkçe", file: "tr-az" },
+        Tongue { code: "az", name: "Azərbaycanca", file: "tr-az" },
+        Tongue { code: "id", name: "Indonesia", file: "id-ms" },
+        Tongue { code: "ms", name: "Melayu", file: "id-ms" },
+    ]
+}
+
+priv fn tongue_of(code: str) -> Option<Tongue> { tongues().find({ t => t.code == code }) }
+
+priv fn ears_of(t: Tongue) -> Option<Ears> {
+    for e in EARS { if e.file == t.file { return .Some(e.clone()) } }
+    .None
+}
+
+/// Where the files are that didn't come with Ghost.
+priv fn ears_folder() -> str needs { std.sys.Env } {
+    let data = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".local/share")
+    std.path.join(data, "ghost/tongues")
+}
+
+priv fn ears_path(s: Seat, t: Tongue) -> str needs { std.sys.Env } { std.path.join(if t.file == FIRST_EARS { share(s) } else { ears_folder() }, "${t.file}.tzf") }
+
+/// The speech model for the language someone wants. If that can't be, the first language of the file that came with Ghost:
+/// better than no Ghost. `own` is another file in place of that one.
+pub fn model(s: Seat, code: str, own: str) -> tinyasr.Model needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, tinyasr.TzfError } {
+    let first = if own.is_empty() { std.path.join(share(s), "$FIRST_EARS.tzf") } else { own.clone() }
+    let path = if tongue_of(code) is .Some(t) && t.file != FIRST_EARS { ears_path(s, t) } else { first.clone() }
+    try { return tinyasr.Model.load(std.sys.Fs.read(path)?, code)? } catch {
+        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("can't listen for \"$code\": $path: $kind"),
+        tinyasr.TzfError { message } => std.sys.Stdio.eprintln("can't listen for \"$code\": $message"),
+    }
+    tinyasr.Model.load(std.sys.Fs.read(first)?, "")?
+}
+
+/// `blood-ghost learn de`: gets what is missing for a language. Ghost listens for it from now on, unless `only_fetch`.
+pub fn learn(code: str, app: str, only_fetch: bool) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Stuck } {
+    let .Some(t) = tongue_of(code) else {
+        std.sys.Stdio.eprintln(if code.is_empty() { "Which one?" } else { "Ghost doesn't know \"$code\". It knows:" })
+        for each in tongues() { std.sys.Stdio.write_out("${each.code}  ${each.name}\n")? }
+        return 1
+    }
+    let path = ears_path(seat(), t)
+    if ears_of(t) is .Some(e) && !std.sys.Fs.exists(path)? {
+        std.sys.Stdio.eprintln("Getting ${e.bytes / 1_000_000} MB for ${t.name} ...")
+        get_ears(e, path) catch { Stuck { why } => {
+            // Whoever started us may be a window, which can't read our lines.
+            std.sys.write_text("$path.why", why)?
+            fail Stuck { why }
+        } }
+    }
+    if only_fetch { return 0 }
+    let wants = read_taste() catch { Mistake { what } => fail Stuck { why: what } }
+    wants.tongue = code.clone()
+    write_taste(wants)?
+    std.sys.Stdio.eprintln(if tell(app) { "Ghost listens for ${t.name} now." } else { "Ghost listens for ${t.name} the next time it starts." })
+    0
+}
+
+priv fn get_ears(e: Ears, to: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
+    let part = "$to.part"
+    std.sys.Fs.make_dir_all(ears_folder()) catch { io => fail stuck(io) }
+    clear(part)
+    defer clear(part)
+    fetch("$EARS_FROM${e.file}.tzf.gz", part, 1800)?
+    let packed = std.sys.Fs.read(part) catch { io => fail stuck(io) }
+    if std.enc.hex_32(std.crypto.sha256(packed.view_of())) != e.sum { fail Stuck { why: "what came isn't the file Ghost knows" } }
+    let file = std.compress.gzip.decompress(packed.view_of(), 64_000_000) catch { _ => fail Stuck { why: "what came can't be unpacked" } }
+    std.sys.Fs.write_atomic(to, file.view_of()) catch { io => fail stuck(io) }
+}
+
+// ---- For the window ----
+
+/// The languages as the window shows them, with how much there is to get for each.
+pub fn offered(s: Seat) -> Vec<panel.Tongue> needs { std.sys.Env, std.sys.Fs } {
+    [panel.Tongue { code: t.code.clone(), name: t.name.clone(), megabytes: if ears_of(t) is .Some(e) && !there(ears_path(s, t)) { e.bytes / 1_000_000 } else { 0 } } for t in tongues()]
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } }
+
+@derive(Eq, Show)
+pub enum Fetched {
+    /// How much of it is here, from 0 to 1.
+    Part { share: f32 }
+    Done
+    No { why: str }
+}
+
+/// How far the `learn` is that the window started.
+pub fn fetched(s: Seat, code: str) -> Fetched needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(t) = tongue_of(code) else { return .Done }
+    let path = ears_path(s, t)
+    let .Some(e) = ears_of(t) else { return .Done }
+    if there(path) { return .Done }
+    let why: Option<str> = try std.sys.Fs.read_text("$path.why")
+    if why is .Some(text) {
+        clear("$path.why")
+        return .No("Couldn't get it. $text")
+    }
+    let size: Option<std.sys.Stat> = try std.sys.Fs.stat("$path.part")
+    .Part(if size is .Some(part) { std.f32.min(part.len.to_f32() / e.bytes.to_f32(), 1.0) } else { 0.0 })
+}
+
+test "every language has a file, and every file a language" {
+    for t in tongues() { assert t.file == FIRST_EARS || ears_of(t).is_some() }
+    for e in EARS { assert e.sum.len() == 64 && tongues().any({ t => t.file == e.file }) }
+}

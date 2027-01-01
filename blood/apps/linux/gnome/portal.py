@@ -92,7 +92,8 @@ def on_call(_bus, sender, path, interface, member, body, answer):
         return answer.return_value(None)
     if member == "Press":
         name, down = args
-        for where, (owner, shortcut) in bound.items():
+        # The newest first: a Ghost that started again doesn't say goodbye.
+        for where, (owner, shortcut) in reversed(bound.items()):
             if shortcut == name:
                 signal = GLib.Variant("(osta{sv})", (where, name, 0, {}))
                 kind = "Activated" if down else "Deactivated"

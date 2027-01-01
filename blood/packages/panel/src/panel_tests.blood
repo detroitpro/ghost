@@ -61,8 +61,8 @@ test "on the page of the past one can just start to write, and has to say twice 
 test "Tab gets everywhere and back, and what it reaches can be seen" {
     let l = look.Letters.new()?
     let names = [ghost.Term { term: "name $i" } for i in 0..40u64]
-    for page in [panel.Page.Words, .History, .Switches] {
-        let p = panel.Panel { key: "F9", version: "2027.1.0", taste: ghost.Taste { dictionary: names.clone() } }
+    for page in [panel.Page.Words, .Tongues, .History, .Switches] {
+        let p = panel.Panel { key: "F9", version: "2027.1.0", tongues: [panel.Tongue { code: "$i", name: "$i", megabytes: i } for i in 0..15u64], taste: ghost.Taste { dictionary: names.clone() } }
         let _ = click(mut p, mut l, .Page(page))
         p.show(mut l, [panel.Past { when: "$i", words: "word" } for i in 0..30u64])
         let first = p.focused()
@@ -79,6 +79,15 @@ test "Tab gets everywhere and back, and what it reaches can be seen" {
         let _ = p.on(mut l, .Stroke(.Key(.BackTab)))
         assert p.focused() == first
     }
+}
+
+test "another language is asked for once, and not the one that is spoken" {
+    let l = look.Letters.new()?
+    let p = panel.Panel { tongues: [panel.Tongue { code: "en", name: "English", megabytes: 0 }, panel.Tongue { code: "de", name: "Deutsch", megabytes: 32 }] }
+    let _ = click(mut p, mut l, .Page(.Tongues))
+    assert click(mut p, mut l, .Tongue(0)) == .None && click(mut p, mut l, .Tongue(1)) == .Some(.Tongue("de"))
+    p.fetching = "de"
+    assert click(mut p, mut l, .Tongue(1)) == .None
 }
 
 test "where nothing is the window can be moved, and Escape closes it" {

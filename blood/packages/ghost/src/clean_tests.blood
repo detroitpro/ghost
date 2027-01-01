@@ -1,5 +1,11 @@
 namespace ghost
 
+test "a word of one language is a filler in another" {
+    for (tongue, heard, written) in [("de", "Ähm, er kommt um acht.", "Er kommt um acht."), ("pt", "um gato", "um gato"), ("en", "er, um, yes", "yes"), ("fr", "Euh, oui", "Oui")] {
+        assert clean(heard, tongue) == written
+    }
+}
+
 /// The examples people ran into with the Rust version. Left is what was heard.
 test "what is heard becomes what is written" {
     let table: [(str, str); 34] = [

@@ -162,3 +162,36 @@ pub fn Tzf.take(mut t: Tzf, k: str) -> Tensor fails { TzfError } {
     let .Some(x) = t.tensors.remove(k) else { fail TzfError { message: "model file: no tensor $k" } }
     x
 }
+
+/// The languages of the model, in its order: codes such as "en" or "uz-Cyrl". Empty for files that don't name them.
+pub fn Tzf.tongues(t: Tzf) -> Vec<str> {
+    let codes: Vec<str> = []
+    while t.text.get_cloned("lang.${codes.len()}") is .Some(code) { codes.push(code) }
+    codes
+}
+
+/// The pieces of words that language `k` may use, "nothing" first: those all share, those of the model's first language,
+/// which is mostly English, and its own. Not those with a letter that only another language writes.
+pub fn Tzf.allowed(t: Tzf, k: u64) -> Vec<u64> {
+    let shared = t.setting("shared", 0).to_u64()
+    let size = t.setting("lang_size", 0).to_u64()
+    let first = if k == 0 || t.setting("first_block_all", 1) != 0 { shared + size } else { shared }
+    let ids = [i for i in 0..first]
+    if k > 0 { for i in shared + k * size..shared + (k + 1) * size { ids.push(i) } }
+    let mine = t.text.get_cloned("lang.$k.own") ?? ""
+    let theirs = ""
+    for i in 0..t.tongues().len() { for c in (t.text.get_cloned("lang.$i.own") ?? "").chars() { if !has(mine, c) && !has(theirs, c) { theirs.push_char(c) } } }
+    if theirs.is_empty() { return ids }
+    let kept: Vec<u64> = []
+    for i in ids {
+        let foreign = false
+        if i < t.pieces.len() { for c in t.pieces[i].chars() { foreign = foreign || has(theirs, c) } }
+        if !foreign { kept.push(i) }
+    }
+    kept
+}
+
+priv fn has(s: str, c: std.text.Char) -> bool {
+    for d in s.chars() { if d == c { return true } }
+    false
+}

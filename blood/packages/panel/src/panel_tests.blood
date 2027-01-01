@@ -112,7 +112,9 @@ test "the guide goes on when the desktop has its answer, and not before" {
     p.refused()
     assert !p.waiting && !p.note.is_empty() && p.page == .Key && click(mut p, mut l, .Next) == .Some(.Summon("CTRL+space"))
     p.answered()
-    assert p.page == .Typing && click(mut p, mut l, .Next) == .Some(.AskToType)
+    assert p.page == .Typing && click(mut p, mut l, .Next) == .Some(.AskToType) && click(mut p, mut l, .Next) == .None
+    p.late = true
+    assert click(mut p, mut l, .Next) == .Some(.AskToType) && !p.late
     p.answered()
     // Ghost types into the field as if it was a keyboard.
     assert p.page == .Talk && !p.has_heard()

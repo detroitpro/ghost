@@ -15,8 +15,8 @@ priv fn floats(b: [u8], short: bool) -> Vec<f32> {
     out
 }
 
-/// Hands over the sound 20 ms at a time, and reads whenever a stretch is ready. With GLIMPSES=1 it also looks at the open one,
-/// as Ghost does to show words while someone talks.
+/// Hands over the sound 20 ms at a time, and reads whenever a stretch is ready. With GLIMPSES=1 it also looks at the open one in
+/// each pause, as Ghost does.
 priv fn along(m: tinyasr.Model, v: tinyasr.Vad, x: [f32]) -> (str, u64) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
     let glimpses = std.sys.Env.var("GLIMPSES").is_some()
     let d = tinyasr.Dictation.new()
@@ -25,9 +25,8 @@ priv fn along(m: tinyasr.Model, v: tinyasr.Vad, x: [f32]) -> (str, u64) needs { 
         let to = std.num.min(i + 320, x.len())
         d.add(v, x[i..to])
         let _ = d.read_ready(m)
-        if glimpses && d.glimpse(false) is .Some(g) {
-            let spent = tinyasr.Spent {}
-            d.glimpsed(g.stretch, g.end, m.read(g.sound, mut spent))
+        if glimpses && d.glimpse() is .Some(g) {
+            d.glimpsed(g.stretch, g.end, g.read(m))
             std.sys.Stdio.eprintln("  ${to / 16} ms: ${d.so_far()}")
         }
         i = to
@@ -35,6 +34,28 @@ priv fn along(m: tinyasr.Model, v: tinyasr.Vad, x: [f32]) -> (str, u64) needs { 
     let t = std.sys.Clock.now()
     let text = d.finish(m)
     (text, (std.sys.Clock.now() - t) / 1_000_000)
+}
+
+/// Hands over the sound 40 ms at a time to the live mode. STREAM=2 shows each change and how much sound had come by then.
+priv fn live(m: tinyasr.Model, x: [f32], loud: bool) -> (str, u64) needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let s = tinyasr.Stream.new(m)
+    let i: u64 = 0
+    let n: u64 = 0
+    let longest: u64 = 0
+    while i < x.len() {
+        let to = std.num.min(i + 640, x.len())
+        let t = std.sys.Clock.now()
+        let more = s.add(m, x[i..to])
+        longest = std.num.max(longest, std.sys.Clock.now() - t)
+        if more && loud && s.heard().len() > n {
+            n = s.heard().len()
+            std.sys.Stdio.eprintln("  ${to / 16} ms: ${s.text(m)}")
+        }
+        i = to
+    }
+    s.finish(m)
+    if loud { for w in tinyasr.timed_words(m.pieces, s.heard()) { std.sys.Stdio.eprintln("  ${w.from * 40}-${w.to * 40} ms ${w.word}") } }
+    (s.text(m), longest / 1_000_000)
 }
 
 priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
@@ -56,6 +77,12 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std
             continue
         }
         let t = std.sys.Clock.now()
+        if std.sys.Env.var("STREAM") is .Some(how) {
+            let (text, longest) = live(m, x, how == "2")
+            std.sys.Stdio.write_out("${args[i]}\t${x.len() / 16000}\t${(std.sys.Clock.now() - t) / 1_000_000}\t$text\n")?
+            std.sys.Stdio.eprintln("  longest bit $longest ms")
+            continue
+        }
         let spent = tinyasr.Spent {}
         let read = m.read(x, mut spent)
         let ms = (std.sys.Clock.now() - t) / 1_000_000

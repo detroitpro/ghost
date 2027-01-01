@@ -8,6 +8,8 @@ One page in plain HTML and CSS, in `site/`. No build, no scripts, no cookies, an
 - **It says where the old version was better.** That stays, for as long as it's true.
 - **The look is the launch film's:** black, one red, tall letters that glow and drip. `style.css` has all of it. The letters are Libre
   Caslon Condensed, JetBrains Mono and Inter (all SIL Open Font License), cut down to what the page needs with `pyftsubset`.
+- **Words that come live**, in the dictation in the middle and under "Dead. But live.", are CSS too: each has the second it comes
+  (`--t`) and the one it turns white (`--w`), and one number that counts up (`--now`) does the rest.
 - **The dictation in the middle** is drawn in CSS and goes round every 9 seconds. The bubble shows what Ghost really writes: its
   speech model leaves out the "um" by itself, so the "um" hangs around outside. Whoever asks their computer for less motion gets a still.
 - **The film** is `media/ghost.mp4` (720p) with captions in `media/ghost.vtt`. It was made with

@@ -40,6 +40,29 @@ test "no colour is stronger than its alpha, whatever is said" (seed: u64, mut t:
     for i in 0..on.pixels.len() / 4 { for c in 0..3u64 { assert on.pixels[i * 4 + c] <= on.pixels[i * 4 + 3] + 1 } }
 }
 
+/// How many pixels are more red than white, as only fresh words are on a card with a message's dot.
+priv fn fresh_pixels(mut l: look.Letters, words: str, newest: str) -> u64 needs {} {
+    let on = look.Canvas.new()
+    on.draw(mut l, look.Card { shape: .Busy, colour: look.NIGHT, words: words.clone(), newest: newest.clone() }, 0.0, 1.0)
+    let n: u64 = 0
+    for i in 0..on.pixels.len() / 4 { if on.pixels[i * 4 + 2] > 200 && on.pixels[i * 4] < 140 { n += 1 } }
+    n
+}
+
+test "the newest words are red, and only those, on every line" {
+    let l = look.Letters.new()?
+    assert fresh_pixels(mut l, "Many people don't think about them", "") == 0
+    let one = fresh_pixels(mut l, "", "dinosaurs")
+    assert one > 20
+    let after = fresh_pixels(mut l, "Many people don't think about them as", "dinosaurs")
+    assert after > one / 2 && after < one * 2
+    // Of a long text only the end is shown, and it still counts right.
+    let long = "Many people don't think about them as dinosaurs because they have feathers and can fly. Many people don't think about them as dinosaurs because they have feathers and can fly, and then some more"
+    assert fresh_pixels(mut l, long, "") == 0
+    let end = fresh_pixels(mut l, long, "dinosaurs")
+    assert end > one / 2 && end < one * 2
+}
+
 test "lines break between words and nothing gets lost" {
     let l = look.Letters.new()?
     let text = "Many people don't think about them as dinosaurs because they have feathers and can fly."

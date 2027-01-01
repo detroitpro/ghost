@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ghost: hold a key, talk, and the words are at your cursor</title>
-<meta name="description" content="Dictation for Linux, written in Blood. 0.3 GB of memory with the speech model loaded, 47 MB on the disk, 0% of the processor while you don't talk. What you say never leaves your computer. Free and open source.">
+<meta name="description" content="Dictation for Linux, written in Blood. 0.3 GB of memory with the speech model loaded, 48 MB on the disk, 0% of the processor while you don't talk. What you say never leaves your computer. Free and open source.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#050203">
 <link rel="canonical" href="https://heyghost.app/">
@@ -54,7 +54,7 @@
 <section id="numbers" aria-label="More numbers">
   <div class="wrap numbers">
     <div class="number">
-      <p class="big">47<small>MB</small></p>
+      <p class="big">48<small>MB</small></p>
       <div>
         <h3>on your disk. With the speech model in it.</h3>
         <p class="soft">It was 2,500. One download, and it works. No second one, no graphics card.</p>
@@ -95,15 +95,28 @@
     <h2>Hold it. Talk. Let go.</h2>
     <div class="demo" role="img" aria-label="Someone holds F9 and says: Dear neighbors, um, sorry about the screaming. Ghost's bubble shows the words, and they land in the text field without the um.">
       <div class="field"><span>Dear neighbors, sorry about the screaming.</span>
-        <div class="bubble"><div class="voice"><i style="--i:0;--l:.55"></i><i style="--i:1;--l:.85"></i><i style="--i:2;--l:1"></i><i style="--i:3;--l:.78"></i><i style="--i:4;--l:.5"></i></div><div><em>Dear neighbors,</em> <em>sorry about the screaming.</em></div></div>
+        <div class="bubble"><div class="voice"><i style="--i:0;--l:.55"></i><i style="--i:1;--l:.85"></i><i style="--i:2;--l:1"></i><i style="--i:3;--l:.78"></i><i style="--i:4;--l:.5"></i></div><div class="words" style="--end:9"><em style="--t:1.9;--w:3.5">Dear</em> <em style="--t:2.3;--w:3.5">neighbors,</em> <em style="--t:3.9;--w:5.6">sorry</em> <em style="--t:4.2;--w:5.6">about</em> <em style="--t:4.5;--w:5.6">the</em> <em style="--t:4.9;--w:5.6">screaming.</em></div></div>
         <div class="um">um</div>
       </div>
       <div class="key">F9</div>
     </div>
     <ol class="steps">
       <li><h3>Hold</h3><p class="soft">F9, or any key you like. Or tap it, talk as long as you want, and tap again. Your music pauses meanwhile.</p></li>
-      <li><h3>Talk</h3><p class="soft">Ghost writes along in a bubble next to your cursor. Escape, and it never happened.</p></li>
+      <li><h3>Talk</h3><p class="soft">Ghost writes along, live, in a bubble next to your cursor. Escape, and it never happened.</p></li>
       <li><h3>Let go</h3><p class="soft">The text is in the field you were in. No “um”, no stutter. Names and short words for long texts, your way.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section id="live" class="live">
+  <div class="wrap">
+    <p class="label">New: live mode</p>
+    <h2>Dead. But live.</h2>
+    <p class="words" style="--end:8" role="img" aria-label="Someone says a shopping list. The words come one by one, in red: candles, salt, and one very large car. Then they turn white, and the car is a jar."><em style="--t:.5;--w:2.7">Shopping</em> <em style="--t:.9;--w:2.7">list:</em> <em style="--t:1.5;--w:2.7">candles,</em> <em style="--t:2;--w:2.7">salt,</em> <em style="--t:3.1;--w:5.3">and</em> <em style="--t:3.3;--w:5.3">one</em> <em style="--t:3.6;--w:5.3">very</em> <em style="--t:3.9;--w:5.3">large</em> <em class="twice" style="--t:4.3;--w:5.3"><span class="wrong">car.</span><span class="right">jar.</span></em></p>
+    <ol class="steps">
+      <li><h3>Red</h3><p class="soft">Just heard. Every word shows up while you are already saying the next. The first one mostly within a second.</p></li>
+      <li><h3>White</h3><p class="soft">Read again. You catch your breath, and Ghost goes over it once more and fixes what it got wrong.</p></li>
+      <li><h3>Yours</h3><p class="soft">The good one. Only the second reading gets into your text. In all 15 tongues, and nobody's server is in on it.</p></li>
     </ol>
   </div>
 </section>
@@ -122,7 +135,7 @@
       </div>
       <div>
         <h3>Goes out</h3>
-        <ul><li><strong>One question a day:</strong> “Is there a new Ghost?” GitHub gets it, with nothing about you in it. You can turn that off.</li></ul>
+        <ul><li><strong>One question:</strong> “Is there a new Ghost?” GitHub gets it once a day and when you open Ghost's window, with nothing about you in it. You can turn that off.</li></ul>
       </div>
     </div>
     <p class="none"><span>No account.</span> <span>No subscription.</span> <span>No soul.</span></p>
@@ -145,8 +158,8 @@
       <thead><tr><th scope="col"></th><th scope="col">In Blood</th><th scope="col">In Rust and TypeScript</th></tr></thead>
       <tbody>
         <tr><th scope="row">Memory</th><td class="wins">0.3 GB</td><td>2.9 GB</td></tr>
-        <tr><th scope="row">On the disk, speech model included</th><td class="wins">47 MB</td><td>2,500 MB</td></tr>
-        <tr><th scope="row">Lines of code</th><td class="wins">12,000, with a few things still missing</td><td>64,900</td></tr>
+        <tr><th scope="row">On the disk, speech model included</th><td class="wins">48 MB</td><td>2,500 MB</td></tr>
+        <tr><th scope="row">Lines of code</th><td class="wins">13,000, with a few things still missing</td><td>64,900</td></tr>
         <tr><th scope="row">Programs that run</th><td class="wins">1</td><td>2</td></tr>
         <tr><th scope="row">Until the microphone is on</th><td class="wins">0.05 to 0.09 s</td><td>0.20 s, counted from the key</td></tr>
         <tr><th scope="row">From letting go to the text</th><td class="wins">0.1 to 0.2 s, for a sentence</td><td>0.46 s, in daily use</td></tr>

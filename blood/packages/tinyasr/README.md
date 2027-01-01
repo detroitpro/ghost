@@ -19,13 +19,16 @@ let _ = d.read_ready(m)                       // reads a stretch when there is a
 let text = d.finish(m)                        // only the last stretch is left
 ```
 
-To show words while someone still talks, read the open stretch too, at best in another task:
+To show words while someone still talks there is the live mode. It hears every bit of sound once, a third of a second at a time, and
+never goes back. So read the open stretch whole in each pause, and show only the words after it from the live mode, at best each in a
+task of its own:
 
 ```blood
-if d.glimpse(false) is .Some(g) {             // when there is something new, every 0.3 s at most
-    d.glimpsed(g.stretch, g.end, m.read(g.sound, mut spent))
-    show(d.so_far())                          // its last words may still change
-}
+let s = tinyasr.Stream.new(m)
+let _ = s.add(m, twenty_ms_of_sound)          // true when it has heard another bit
+if d.glimpse() is .Some(g) { d.glimpsed(g.stretch, g.end, g.read(m)) }   // in a pause
+let whole = d.so_far()
+show(whole, tinyasr.newest(tinyasr.timed_words(m.pieces, s.heard()), whole, d.last_word()))
 ```
 
 The model takes everything for a whole sentence, so the first word gets a capital. When it goes into the middle of one, ask:
@@ -62,8 +65,7 @@ memory.
 - `read` takes about 20 seconds of sound at most. Use `Dictation` for more.
 - `read_ready` can take a second, so the microphone has to wait or be read elsewhere meanwhile.
 - One language at a time, as in the original. `Model.load` has to be told which.
-- Words while someone talks come from reading the open stretch again and again. The original does that too, and has a faster
-  stream for the very newest words on top, which isn't here.
+- The live mode gets more words wrong than `read`: in English about 10 in 100 against 6. It is for showing, not for keeping.
 - No list of words to favour, and not the "zapformer" models: those are 26 of the 38 files. What works is
   `ar`, `en-es-it-pt`, `en-fa`, `en-km`, `en-ru-uk`, `fr-de`, `hi-mr-ur`, `id-ms`, `pl-cs-sk`, `tr-az`, `uz` and `zh`. Languages without
   spaces between words, and those with other marks than . ? ! at the end of a sentence, weren't tried.

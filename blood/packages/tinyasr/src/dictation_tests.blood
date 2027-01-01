@@ -52,31 +52,68 @@ test "the end of the sound isn't lost when it isn't a whole chunk" {
 /// A dictation whose sound is silence, but whose speech is as `parts` say.
 priv fn said(parts: [u64]) -> Dictation {
     let speech = pattern(parts)
-    Dictation { sound: Vec.filled(speech.len() * CHUNK, 0.0), speech, ..Dictation.new() }
+    Dictation { sound: Vec.filled(speech.len() * CHUNK, 0.0), heard: speech.len(), speech, ..Dictation.new() }
 }
 
-test "a glimpse is taken when there is something new, and not twice" {
-    let d = said([8])
-    assert d.glimpse(false).is_none()
-    d.speech.append_move(pattern([14]))
-    d.sound.append_move(Vec.filled(14 * CHUNK, 0.0))
-    assert d.glimpse(true).is_none() && d.glimpse(false) is .Some(g) && g.end == 22 && g.stretch == 0
-    assert d.glimpse(false).is_none()
-    // Then they stop, which is worth a look even for someone who is tired.
-    d.speech.append_move(pattern([3, 6]))
-    d.sound.append_move(Vec.filled(9 * CHUNK, 0.0))
-    assert d.glimpse(true) is .Some(last) && last.end == 31
-    assert d.is_all(0, 31) && !d.is_all(0, 22) && !d.is_all(1, 31)
+priv fn go_on(mut d: Dictation, parts: [u64]) {
+    let more = pattern(parts)
+    d.heard += more.len()
+    d.sound.append_move(Vec.filled(more.len() * CHUNK, 0.0))
+    d.speech.append_move(more)
+}
+
+test "a glimpse is taken when someone stops, and not twice" {
+    let d = said([22])
+    assert d.glimpse().is_none()
+    go_on(mut d, [3, 6])
+    assert d.glimpse() is .Some(g) && g.end == 31 && g.stretch == 0
+    assert d.glimpse().is_none() && d.is_all(0, 31) && !d.is_all(0, 22) && !d.is_all(1, 31)
+    // Only when something new was said there is something new to read.
+    go_on(mut d, [0, 20])
+    assert d.glimpse().is_none()
+    go_on(mut d, [12, 6])
+    assert d.glimpse() is .Some(last) && last.end == 69 && !d.is_all(0, 31)
 }
 
 test "what was read in a glimpse counts only for its own stretch, and only if it is all" {
     let d = said([40, 10])
     d.text = "First."
-    d.glimpsed(1, 50, Transcript { words: "not mine", opening: .None })
+    d.glimpsed(1, 50, Transcript { words: "not mine", last: .Some(9) })
     assert d.so_far() == "First."
-    d.glimpsed(0, 50, Transcript { words: "Second.", opening: .None })
-    assert d.so_far() == "First. Second"
+    d.glimpsed(0, 50, Transcript { words: "Second.", last: .Some(7) })
+    assert d.so_far() == "First. Second" && d.last_word() == .Some(7)
     assert silent(d.speech, 50, 50) && silent(d.speech, 45, 50) && !silent(d.speech, 41, 50) && !silent(d.speech, 20, 50)
     // A cut before the end of a glimpse: what was said after it isn't part of the stretch.
     assert !silent(pattern([40, 10, 30]), 80, 45)
+}
+
+test "a word in a glimpse is placed where it was in the whole dictation" {
+    // 15 chunks of silence before the voice, of which 10 stay, and 40 chunks were read before.
+    let g = Glimpse { sound: [], stretch: 1, end: 60, chunks: [40 + i for i in kept_chunks(pattern([0, 15, 45]))] }
+    assert g.chunks.len() == 55 && moment_in(g.chunks, 0) == 36 && moment_in(g.chunks, 8) == 44
+    // The silence the model hears at the end isn't in the dictation.
+    assert moment_in(g.chunks, 1000) == (99 + 1) * CHUNK / MOMENT
+}
+
+priv fn timed(text: str, from: u64) -> Vec<Timed> {
+    let out: Vec<Timed> = []
+    for w in text.split(" ") { out.push(Timed { word: w.clone(), from: from + 10 * out.len(), to: from + 10 * out.len() + 6 }) }
+    out
+}
+
+test "only words after the ones that were read whole are the newest" {
+    assert newest(timed("one two three four", 0), "", .None) == "one two three four"
+    assert newest(timed("one two three four", 0), "One, two", .Some(16)) == "three four"
+    // The live mode was later with the same word.
+    assert newest(timed("one two three four", 3), "One two.", .Some(12)) == "three four"
+    // And had only a part of it.
+    assert newest(timed("one two thr", 5), "One two three", .Some(24)) == ""
+    assert newest(timed("one two t", 5), "One two three", .Some(24)) == ""
+    assert newest(timed("one two t four", 5), "One two three", .Some(24)) == "t four"
+    assert newest(timed("one two three", 0), "One two three", .Some(26)) == ""
+}
+
+test "a word lasts from its first piece to its last" {
+    let ws = timed_words(["\u{2581}gh", "ost", ".", "\u{2581}is"], [Heard { id: 0, at: 3 }, Heard { id: 1, at: 5 }, Heard { id: 2, at: 6 }, Heard { id: 3, at: 9 }])
+    assert ws.len() == 2 && ws[0].word == "ghost." && ws[0].from == 3 && ws[0].to == 6 && ws[1].from == 9
 }

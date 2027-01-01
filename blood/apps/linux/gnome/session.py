@@ -5,6 +5,7 @@ import time
 
 from stage import (
     FITS,
+    FRESH,
     INK,
     PALE,
     PLAY,
@@ -19,6 +20,7 @@ from stage import (
     helper,
     log,
     paste,
+    photograph,
     portal,
     said,
     start,
@@ -173,9 +175,13 @@ focus("text")
 press("dictate", True)
 until(lambda: said()[-1] == "Listening", 3)
 speaker = subprocess.Popen(PLAY)
-shown = until(lambda: below_cursor(INK) > 300, 6)
+shown = until(lambda: below_cursor(FRESH) > 100, 6)
 check("the bubble shows the words while one still talks", shown and speaker.poll() is None)
+photograph("live.png")
 speaker.wait()
+calm = until(lambda: below_cursor(INK) > 300 and below_cursor(FRESH) < 20, 3)
+check("and in a pause it reads them again, and they turn white", calm)
+photograph("white.png")
 press("cancel", True)
 press("dictate", False)
 until(ended, 3)

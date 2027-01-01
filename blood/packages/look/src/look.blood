@@ -20,6 +20,8 @@ pub struct Light { pub r: f32, pub g: f32, pub b: f32 }
 pub const LISTENING: Light = Light { r: 1.0, g: 0.165, b: 0.133 }
 pub const WORKING: Light = Light { r: 0.788, g: 0.078, b: 0.102 }
 pub const MESSAGE: Light = Light { r: 1.0, g: 0.702, b: 0.651 }
+/// Words that were just heard, #ff7361. Once they are read again they are as the others.
+pub const FRESH: Light = Light { r: 1.0, g: 0.45, b: 0.38 }
 pub const INK: Light = Light { r: 1.0, g: 0.953, b: 0.925 }
 pub const NIGHT: Light = Light { r: 0.039, g: 0.012, b: 0.016 }
 
@@ -42,6 +44,8 @@ pub struct Card {
     pub colour: Light
     /// Live words or a message. The end of it when it is long.
     pub words: str = ""
+    /// Words after those that may still change.
+    pub newest: str = ""
     pub across: Side = .Start
     pub down: Side = .Start
 }
@@ -121,9 +125,14 @@ pub fn Canvas.draw(mut on: Canvas, mut l: Letters, c: Card, t: f32, there: f32) 
     if there <= 0.0 { return }
     let lead: f32 = if c.shape is .Still { 7.0 } else { 41.0 }
     let room = WIDTH.to_f32() - (EDGE * 2).to_f32() - PAD * 2.0 - lead - 11.0
-    let lines = l.lines(c.words, SIZE, room)
+    let lines = l.lines("${c.words} ${c.newest}".trim(), SIZE, room)
+    // How many words are left that aren't new.
+    let old = count(c.words)
     let cut = lines.len() > MOST_LINES
-    if cut { lines.drop_front(lines.len() - MOST_LINES) }
+    if cut {
+        for i in 0..lines.len() - MOST_LINES { old -= std.num.min(old, count(lines[i])) }
+        lines.drop_front(lines.len() - MOST_LINES)
+    }
     let widest: f32 = 0.0
     for line in lines { widest = std.f32.max(widest, l.width(line, SIZE)) }
     let rows = std.num.max(lines.len(), 1).to_i64()
@@ -141,9 +150,30 @@ pub fn Canvas.draw(mut on: Canvas, mut l: Letters, c: Card, t: f32, there: f32) 
     for i in 0..lines.len() {
         let y = card.top.to_i64() + 21 + i.to_i64() * LINE
         // The first of three lines is fainter when there was more before it.
-        l.draw(mut on, lines[i], card.left + PAD + lead + 11.0, y, SIZE, INK, if cut && i == 0 { 0.45 } else { 0.96 })
+        let (x, strength): (f32, f32) = (card.left + PAD + lead + 11.0, if cut && i == 0 { 0.45 } else { 0.96 })
+        let (before, after) = split(lines[i], old)
+        old -= std.num.min(old, count(lines[i]))
+        l.draw(mut on, before, x, y, SIZE, INK, strength)
+        l.draw(mut on, after, x + l.width(before, SIZE), y, SIZE, FRESH, strength)
     }
     if there < 1.0 { for i in 0..on.pixels.len() { on.pixels[i] = byte(on.pixels[i].to_f32() * there) } }
+}
+
+priv fn count(text: str) -> u64 {
+    let n: u64 = 0
+    for w in text.split(" ") { if !w.is_empty() { n += 1 } }
+    n
+}
+
+/// The first `n` words of a line, and the rest with the space before it.
+priv fn split(line: str, n: u64) -> (str, str) {
+    let (before, after, i): (str, str, u64) = ("", "", 0)
+    for w in line.split(" ") {
+        let next = if i == 0 { w.clone() } else { " $w" }
+        if i < n { before.push(next) } else { after.push(next) }
+        i += 1
+    }
+    (before, after)
 }
 
 /// The soft light around the card: strongest at its edge, and gone where the picture ends.

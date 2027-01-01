@@ -1,6 +1,6 @@
 # Ghost
 
-> Dictation for Linux, written in Blood. Hold a key, talk, let go, and the words are at your cursor, in any app. The speech model runs on the computer itself: 0.3 GB of memory, 47 MB on the disk, 0% of the processor while nobody talks. Nothing that is said leaves the computer. Free, open source, MIT.
+> Dictation for Linux, written in Blood. Hold a key, talk, let go, and the words are at your cursor, in any app. The speech model runs on the computer itself: 0.3 GB of memory, 48 MB on the disk, 0% of the processor while nobody talks. Nothing that is said leaves the computer. Free, open source, MIT.
 
 - [README](https://github.com/detroitpro/ghost#readme): what it does, what it needs, how to get it
 - [Setup guide for coding agents](https://heyghost.app/agents.md)

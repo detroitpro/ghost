@@ -22,7 +22,7 @@ Shell runs only JavaScript.
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
 | `packages/update` | Whether there is a newer Ghost, and whether a file really is it: versions, the list of a release, signatures of minisign |
-| `packages/tinyasr` | Speech to text with Telegram's TinyASR models. For any program |
+| `packages/tinyasr` | Speech to text with Telegram's TinyASR models, whole or live. For any program |
 | `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. `blood-ghost window` opens the window for names, past dictations and switches. It keeps itself new |
 | `apps/hear` | The first dictation in Blood: listens for some seconds and prints what was said |
 | `apps/read_try` | Reads recordings with a speech model and says how long it took |

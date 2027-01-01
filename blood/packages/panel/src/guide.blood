@@ -68,6 +68,7 @@ fn Panel.next(mut p: Panel) -> Option<Wish> {
         },
         .Typing => {
             p.waiting = true
+            p.late = false
             return .Some(.AskToType)
         },
         .Talk => p.turn(.Home),
@@ -85,7 +86,7 @@ fn Panel.onward(p: Panel) -> str {
         .Alive => "Wake it up",
         .Tongue => if p.fetching.is_empty() { "That's mine" } else { "Learning ..." },
         .Key => if p.late { "Ask again" } else if p.waiting { "Say yes ..." } else { "That one" },
-        .Typing => if p.waiting { "Say yes ..." } else { "Ask me" },
+        .Typing => if p.late { "Ask again" } else if p.waiting { "Say yes ..." } else { "Ask me" },
         .Talk => if p.has_heard() { "It heard me" } else { "Skip" },
         _ => "Let it haunt",
     }

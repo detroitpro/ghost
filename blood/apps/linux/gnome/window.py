@@ -154,10 +154,13 @@ click(*SWITCHES)
 click(400, 126)
 check("music may go on", until(lambda: taste().get("quiet") is False, 3), taste())
 login = work / "home/.config/autostart/blood-ghost.desktop"
-click(400, 198)
-check("it starts at login", until(lambda: login.exists() and "Hidden" not in login.read_text(), 3))
-click(400, 198)
-check("and not any more", until(lambda: "Hidden=true" in login.read_text(), 3), login.read_text())
+# With Ghost installed on this computer, it is on already.
+for on in (
+    (False, True) if Path("/etc/xdg/autostart/blood-ghost.desktop").exists() else (True, False)
+):
+    click(400, 198)
+    switched = until(lambda on=on: login.exists() and ("Hidden" in login.read_text()) != on, 3)
+    check("it starts at login" if on else "it doesn't start at login", switched)
 photograph("switches.png")
 
 # By any place where nothing else is.

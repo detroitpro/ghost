@@ -105,7 +105,10 @@ priv fn be_window(app: str, guide: bool)
                      start(me(s), ["--app", app.clone(), "--key", key.clone(), "--guide", w.name()])
                 }
             },
-            .Some(.AskToType) => if !let_ask(app) { p.answered() },
+            .Some(.AskToType) => {
+                asked = Asked { since: std.sys.Clock.now() }
+                if !let_ask(app) { p.answered() }
+            },
             .Some(.Helper(wanted)) => switch_helper(wanted) catch { Stuck { why } => p.note = why.clone() },
             .Some(.Guided) => remember("guided"),
             .Some(.Drag) => w.drag()?,
@@ -133,7 +136,7 @@ priv fn Asked.look(mut a: Asked, mut p: panel.Panel, app: str) needs { std.sys.E
     if now - a.looked < 300 * MS { return }
     a.looked = now
     let step = noted_step(app)
-    if !p.late && p.page is .Key && now - a.since > 12_000 * MS {
+    if !p.late && now - a.since > 12_000 * MS {
         p.late = true
         p.stale = true
     }

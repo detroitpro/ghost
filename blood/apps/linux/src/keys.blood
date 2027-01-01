@@ -64,9 +64,15 @@ pub enum Wish {
 pub fn watch_escape(app: str, hello: bool, parent: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     let may = true
-    while (try w.wanted.recv()) is .Ok(wish) {
+    // What was asked for while a dictation had Escape.
+    let later: Vec<Wish> = []
+    loop {
+        let wish = match later.try_remove(0) {
+            .Some(kept) => kept.clone(),
+            .None => w.wanted.recv() catch { std.sync.ChannelClosed => return },
+        }
         if may && wish is .Ask(_) | .Take {
-            hold_escape("$app.Cancel", parent, w, wish is .Take) catch {
+            hold_escape("$app.Cancel", parent, w, wish is .Take, mut later) catch {
                 desktop.Refusal.Broken { what } => std.sys.Stdio.eprintln("Escape: $what"),
                 desktop.Refusal.Missing | desktop.Refusal.No | desktop.Refusal.Twice => {
                     std.sys.Stdio.eprintln("Escape can't stop a dictation here")
@@ -98,16 +104,20 @@ priv fn ask_to_type(app: str, parent: str, lines: std.sync.Shared<std.sync.Mutex
     let _ = w.news.send(.Answered)
 }
 
-/// Takes Escape, and unless `hold` gives it back at once.
-priv fn hold_escape(app: str, parent: str, w: Wires, hold: bool)
+/// Takes Escape, and unless `hold` gives it back at once. What else is asked for meanwhile goes to `later`.
+priv fn hold_escape(app: str, parent: str, w: Wires, hold: bool, mut later: Vec<Wish>)
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { desktop.Refusal } {
     let p = desktop.Portal.open(app, true)?
     defer desktop.Portal.close(move p)
     // During a dictation nobody is asked any more, and the guide may be gone.
     if !hold { p.parent = parent.clone() }
     let bound = p.bind("cancel", "Stop dictating (nothing is kept)", "Escape", desktop.QUESTION)?
-    while hold && w.wanted.try_recv() is .Err(.Empty) {
-        if p.press(bound.session, "cancel", 50 * MS)? == .Some(.Down) { w.escaped.with { p => p.store(true, .Release) } }
+    while hold {
+        match w.wanted.try_recv() {
+            .Ok(.GiveBack) | .Err(.Closed) => break,
+            .Ok(other) => later.push(other.clone()),
+            .Err(.Empty) => if p.press(bound.session, "cancel", 50 * MS)? == .Some(.Down) { w.escaped.with { p => p.store(true, .Release) } },
+        }
     }
     p.end(bound.session)
 }

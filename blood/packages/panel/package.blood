@@ -1,0 +1,12 @@
+/// Ghost's small window: what is where, what a click or a key does, and the picture. It touches nothing itself.
+Package {
+    name: "panel"
+    caps: [.Env, .Fs, .Net]
+    deps: [
+        Dep { name: "ghost", caps: [] }
+        Dep { name: "look", caps: [] }
+        Dep { name: "text.font", source: .Blood }
+        // Only for what it calls keys and clicks.
+        Dep { name: "window", caps: [.Env, .Fs, .Net] }
+    ]
+}

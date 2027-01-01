@@ -37,21 +37,25 @@ Ghost looks for a new version once a day and asks before it takes one.
 - Where Ghost can't write, the words are on your clipboard. In password fields it does nothing at all.
 - "Um", "uh" and stutters are left out.
 - Music pauses and the speaker is muted while you talk.
-- `blood-ghost history` shows what you said, `blood-ghost history plan` finds the ones with "plan" in them.
-- Names it should know, short words for long texts, and the other settings are in
-  [`~/.config/ghost/taste.json`](blood/README.md#names-snippets-and-um).
+
+**Ghost** in the menu opens its window. Teach it names it gets wrong, give it short words for long texts, find what you said
+before, and choose how long it is kept. In a terminal, `blood-ghost history plan` finds what had "plan" in it.
+
+<p align="center">
+  <img src="docs/screenshots/window.png" width="760" alt="Ghost's window: names it should know, and short words for long texts">
+</p>
 
 It reads English, Russian and Ukrainian, with a [TinyASR](https://github.com/dkaraush/tinyasr) model by Telegram. Ghost isn't
 connected with Telegram.
 
-**Not there yet:** a window for the settings. **Gone on purpose:** Tidy, which sent the text to an AI service, and the tray icon.
+**Gone on purpose:** Tidy, which sent the text to an AI service, and the tray icon.
 The last version that had them is [2026.12.12](https://github.com/detroitpro/ghost/releases/tag/v2026.12.12).
 
 ## What it keeps
 
 | Where | What |
 |---|---|
-| `~/.local/share/ghost/history` | what you said in the last 7 days, as text. Never as sound, never from a password field. `"history_days": 0` keeps none |
+| `~/.local/share/ghost/history` | what you said in the last 7 days, as text. Never as sound, never from a password field. "Keep it: not at all" in the window keeps none |
 | `~/.config/ghost/taste.json` | your settings |
 | the desktop's keyring | the permission to type |
 

@@ -14,14 +14,16 @@ Shell runs only JavaScript.
 | `packages/desktop` | What Ghost asks of a Linux desktop: which text field has the keyboard, writing in it, the shortcut, Escape, the keyring |
 | `packages/overlay` | A see-through window that floats above the others and lets clicks through. For any program |
 | `packages/history` | Past dictations in an SQLite file, for this user alone: keep, find, forget |
+| `packages/window` | An ordinary window: keys, clicks, the clipboard, and a picture. For any program |
+| `packages/panel` | Ghost's small window: what is where, what a click does, and how it looks. It touches nothing itself, so tests click through it without a screen |
 | `packages/clipboard` | Puts text on the clipboard. For any program |
-| `packages/x11` | The connection to the X server that `overlay` and `clipboard` share. For any program |
-| `packages/look` | What Ghost looks like, as pixels: the bubble and its letters |
+| `packages/x11` | The connection to the X server that `overlay`, `window` and `clipboard` share. For any program |
+| `packages/look` | What Ghost looks like, as pixels: the bubble, letters, and Ghost itself |
 | `packages/dbus` | Calls, answers and signals over D-Bus, which Linux programs use to talk to the desktop. For any program |
 | `packages/pulse` | The sound of this computer: listens to a microphone, lists them, mutes a speaker. For any program |
 | `packages/update` | Whether there is a newer Ghost, and whether a file really is it: versions, the list of a release, signatures of minisign |
 | `packages/tinyasr` | Speech to text with Telegram's TinyASR models. For any program |
-| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. `blood-ghost history` finds past ones. It keeps itself new. No settings window yet |
+| `apps/linux` | **Ghost for Linux.** Hold the key, talk, let go, and the words are at your cursor. A bubble shows your voice and your words, players pause and the speaker is muted meanwhile. `blood-ghost window` opens the window for names, past dictations and switches. It keeps itself new |
 | `apps/hear` | The first dictation in Blood: listens for some seconds and prints what was said |
 | `apps/read_try` | Reads recordings with a speech model and says how long it took |
 | `apps/bubble` | Shows the bubble alone. Tries `overlay` |
@@ -51,25 +53,29 @@ apps/linux/appimage_test.sh /tmp/p/*.AppImage    # starts it on Arch, Fedora and
 apps/linux/update_test.sh               # updates Ghost from a made-up GitHub. Needs Docker and minisign
 apps/linux/gnome-helper/check.sh         # the helper inside GNOME, with stand-ins for GNOME
 apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
+apps/linux/gnome/test.sh window         # clicks and types in Ghost's own window there
 apps/linux/gnome/test.sh real           # the same with GNOME's own portal, and clicks through its questions
 apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time
 m=~/.cache/ghost/blood; blood run --release hear.main -- $m/en-ru-uk.tzf $m/silero_vad.onnx 10    # say something
 ```
 
-CI runs all of it except the three GNOME tests. They need GNOME Shell, so run them yourself: the bubble's after changing
-`overlay`, the two of `linux` after changing `ghost`, `desktop` or `linux`.
+CI runs all of it except the four GNOME tests. They need GNOME Shell, so run them yourself: the bubble's after changing
+`overlay`, `window` after changing that or `panel`, the other two of `linux` after changing `ghost`, `desktop` or `linux`. Run
+them one after another: each takes many of the file watchers that one user may have.
 
 ## Names, snippets and "um"
 
-"Um", "uh" and stutters are left out. `~/.config/ghost/taste.json` holds the rest, and a change counts from the next
-dictation on:
+"Um", "uh" and stutters are left out. The rest is in Ghost's window, which keeps it in `~/.config/ghost/taste.json`. A change
+counts from the next dictation on, there or in the file:
 
 ```json
 {
   "dictionary": [{ "term": "PostgreSQL", "sounds_like": ["post gress"] }],
   "snippets": [{ "say": "my email", "write": "me@example.com" }],
   "keep_fillers": false,
-  "history_days": 7
+  "history_days": 7,
+  "quiet": true,
+  "updates": true
 }
 ```
 

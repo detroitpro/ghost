@@ -1,0 +1,154 @@
+/// From the numbers of the X server to letters.
+namespace window
+
+@derive(Copy, Eq, Show)
+pub enum Key { Back, Delete, Left, Right, Up, Down, Home, End, Tab, BackTab, Enter, Escape }
+
+/// What one press of a key means.
+@derive(Copy, Eq, Show)
+pub enum Stroke {
+    Key { key: Key }
+    Letter { letter: std.text.Char }
+    /// Held together with Ctrl, such as Ctrl+V. In lower case.
+    Control { letter: std.text.Char }
+    /// Shift on its own, an accent that waits for its letter, and everything else that writes nothing.
+    Nothing
+}
+
+/// What each key writes, in each layout.
+pub struct Keyboard {
+    priv syms: Vec<u32>
+    priv keys: Vec<Keycap>
+    /// The number of the first key.
+    priv first: u8
+    /// An accent that was pressed and waits for its letter.
+    priv accent: Option<std.text.Char> = .None
+}
+
+/// Where the letters of a key begin, how many layouts it knows, and how many letters it has in each.
+@derive(Copy)
+priv struct Keycap { at: u64, layouts: u64, wide: u64 }
+
+/// Reads the answer to `x11.wire.get_keys`.
+pub fn Keyboard.read(reply: [u8]) -> Keyboard fails { x11.wire.Bad } {
+    let short = x11.wire.Bad { what: "short keyboard" }
+    if reply.len() < 40 { fail short }
+    let k = Keyboard { syms: [], keys: [], first: reply[17] }
+    let at: u64 = 40
+    for _ in 0..reply[20] {
+        if at + 8 > reply.len() { fail short }
+        let many = std.bytes.load_u16_le(reply, at + 6).to_u64()
+        k.keys.push(Keycap { at: k.syms.len(), layouts: (reply[at + 4] & 0xf).to_u64(), wide: reply[at + 5].to_u64() })
+        at += 8
+        if at + many * 4 > reply.len() { fail short }
+        for i in 0..many { k.syms.push(std.bytes.load_u32_le(reply, at + i * 4)) }
+        at += many * 4
+    }
+    k
+}
+
+priv const SHIFT: u16 = 0x1
+priv const LOCK: u16 = 0x2
+priv const CTRL: u16 = 0x4
+priv const ALT: u16 = 0x8
+priv const NUM: u16 = 0x10
+priv const LEVEL3: u16 = 0x80
+
+/// `level` counts Shift as 1 and AltGr as 2.
+priv fn Keyboard.sym(k: Keyboard, code: u8, layout: u64, level: u64) -> u32 {
+    if code < k.first { return 0 }
+    let .Some(key) = k.keys.get_cloned((code - k.first).to_u64()) else { return 0 }
+    if key.layouts == 0 || level >= key.wide { return 0 }
+    // Enter and the like are the same in all layouts, so they have one.
+    k.syms.get_cloned(key.at + layout % key.layouts * key.wide + level) ?? 0
+}
+
+pub fn Keyboard.stroke(mut k: Keyboard, code: u8, state: u16) -> Stroke {
+    let layout = (state >> 13 & 3).to_u64()
+    let base: u64 = if state & LEVEL3 != 0 && k.sym(code, layout, 2) != 0 { 2 } else { 0 }
+    let low = k.sym(code, layout, base)
+    let high = k.sym(code, layout, base + 1)
+    let shift = state & SHIFT != 0
+    if low == 0xff09 { return .Key(if shift { .BackTab } else { .Tab }) }
+    if special(low) is .Some(key) && !(high >= 0xffaa && high <= 0xffb9 && (state & NUM != 0) != shift) { return .Key(key) }
+    // The number block writes numbers when it is switched on.
+    if high >= 0xffaa && high <= 0xffb9 { return if (state & NUM != 0) != shift { match std.text.Char.check(high - 0xff80) { .Some(c) => .Letter(c), .None => .Nothing } } else { .Nothing } }
+    let sym = if shift && high != 0 { high } else { low }
+    if sym >= 0xfe50 && sym <= 0xfe5c {
+        k.accent = .Some(ACCENTS[(sym - 0xfe50).to_u64()])
+        return .Nothing
+    }
+    let .Some(plain) = letter_of(sym) else { return .Nothing }
+    let letter = match k.accent.take() { .Some(accent) => std.text.compose(plain, accent) ?? plain, .None => plain }
+    if state & CTRL != 0 { return .Control(letter_of(low) ?? letter) }
+    if state & ALT != 0 { return .Nothing }
+    let upper = state & LOCK != 0 && std.text.is_alphanumeric(letter)
+    .Letter(if upper { std.text.upper_char(letter) } else { letter })
+}
+
+priv fn special(sym: u32) -> Option<Key> {
+    match sym {
+        0xff08 => .Some(.Back),
+        0xffff | 0xff9f => .Some(.Delete),
+        0xff51 | 0xff96 => .Some(.Left),
+        0xff53 | 0xff98 => .Some(.Right),
+        0xff52 | 0xff97 => .Some(.Up),
+        0xff54 | 0xff99 => .Some(.Down),
+        0xff50 | 0xff95 => .Some(.Home),
+        0xff57 | 0xff9c => .Some(.End),
+        0xfe20 => .Some(.BackTab),
+        0xff0d | 0xff8d => .Some(.Enter),
+        0xff1b => .Some(.Escape),
+        _ => .None,
+    }
+}
+
+/// The accents that wait for a letter, from grave to ogonek.
+priv const ACCENTS: [std.text.Char; 13] = ['\u{300}', '\u{301}', '\u{302}', '\u{303}', '\u{304}', '\u{306}', '\u{307}', '\u{308}', '\u{30a}', '\u{30b}', '\u{30c}', '\u{327}', '\u{328}']
+
+/// Cyrillic has numbers of its own, in the order of an old Russian code page.
+priv const CYRILLIC: str = "юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ"
+
+priv fn letter_of(sym: u32) -> Option<std.text.Char> {
+    if (sym >= 0x20 && sym < 0x7f) || (sym >= 0xa0 && sym <= 0xff) { return std.text.Char.check(sym) }
+    if sym >= 0x0100_00a0 && sym <= 0x0110_ffff { return std.text.Char.check(sym - 0x0100_0000) }
+    if sym >= 0x6c0 && sym <= 0x6ff {
+        let i: u32 = 0x6c0
+        for c in CYRILLIC.chars() {
+            if i == sym { return .Some(c) }
+            i += 1
+        }
+    }
+    match sym {
+        0x6a3 => .Some('ё'), 0x6a4 => .Some('є'), 0x6a6 => .Some('і'), 0x6a7 => .Some('ї'), 0x6ad => .Some('ґ'),
+        0x6b3 => .Some('Ё'), 0x6b4 => .Some('Є'), 0x6b6 => .Some('І'), 0x6b7 => .Some('Ї'), 0x6bd => .Some('Ґ'),
+        0x20ac => .Some('€'),
+        _ => .None,
+    }
+}
+
+priv fn letter(c: std.text.Char) -> Stroke { .Letter(c) }
+
+test "keys write what is on them, in each of three layouts" {
+    // Key 8: a, ф and є. Key 9: Tab. Key 10: the 7 of the number block, which is Home without NumLock. Key 11: q, and @ behind
+    // AltGr. Key 12: an accent. Key 13: nothing.
+    let reply = Vec.filled(40, 0u8)
+    reply[17] = 8
+    reply[20] = 6
+    let keys: Vec<(u8, u8, Vec<u32>)> = [(3, 2, [0x61, 0x41, 0x6c6, 0x6e6, 0x6a4, 0x6b4]), (1, 2, [0xff09, 0xfe20]), (1, 2, [0xff95, 0xffb7]),
+        (1, 4, [0x65, 0x45, 0x40, 0]), (1, 1, [0xfe51]), (0, 0, [])]
+    for (layouts, wide, syms) in keys {
+        for part in [0u8, 0, 0, 0, layouts, wide, syms.len().to_u8(), 0] { reply.push(part) }
+        for sym in syms { for i in 0..4u32 { reply.push((sym >> (8 * i) & 0xff).to_u8()) } }
+    }
+    let k = Keyboard.read(reply.view_of())?
+    assert k.stroke(8, 0) == letter('a') && k.stroke(8, SHIFT) == letter('A') && k.stroke(8, LOCK) == letter('A')
+    assert k.stroke(8, 0x2000) == letter('ф') && k.stroke(8, 0x2000 | SHIFT) == letter('Ф') && k.stroke(8, 0x4000) == letter('є')
+    assert k.stroke(8, CTRL) == Stroke.Control(std.text.Char('a')) && k.stroke(8, ALT) == .Nothing
+    assert k.stroke(9, 0x4000) == .Key(.Tab) && k.stroke(9, SHIFT) == .Key(.BackTab)
+    assert k.stroke(10, 0) == .Key(.Home) && k.stroke(10, NUM) == letter('7')
+    assert k.stroke(11, LEVEL3) == letter('@') && k.stroke(11, 0) == letter('e')
+    assert k.stroke(12, 0) == .Nothing && k.stroke(11, 0) == letter('é') && k.stroke(11, 0) == letter('e')
+    assert k.stroke(13, 0) == .Nothing && k.stroke(200, 0) == .Nothing && k.stroke(3, 0) == .Nothing
+    assert (try Keyboard.read(reply.view_of()[0..reply.len() - 9])).is_err()
+}

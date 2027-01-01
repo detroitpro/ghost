@@ -1,0 +1,197 @@
+/// A window over the X server's socket, without a C library. Its owner draws the frame too, so there is none from the desktop.
+namespace window
+
+pub struct Options {
+    pub title: str
+    /// The name of the program's .desktop file, so that the desktop shows its icon.
+    pub app: str
+    pub width: u16
+    pub height: u16
+}
+
+@derive(Eq, Show)
+pub enum Input {
+    /// It has to be drawn again.
+    Draw
+    Move { x: f32, y: f32 }
+    Press { x: f32, y: f32 }
+    /// The mouse wheel, one notch.
+    Wheel { down: bool }
+    Stroke { stroke: Stroke }
+    /// What `paste` asked for.
+    Paste { text: str }
+    /// The mouse is somewhere else now.
+    Leave
+    /// The user wants it gone.
+    Close
+    /// Something the window took care of itself.
+    Nothing
+}
+
+/// Close it with `close`.
+pub linear struct Window {
+    priv line: x11.Line
+    priv window: u32
+    priv gc: u32
+    priv width: u16
+    priv height: u16
+    priv keyboard: Keyboard
+    /// What the server calls its keyboard extension, in requests and in events.
+    priv keys_op: u8
+    priv keys_event: u8
+    priv names: Names
+    /// Where the button went down on the screen, for a drag.
+    priv grip: (i16, i16)
+    /// What we put on the clipboard.
+    priv copied: Option<str>
+}
+
+@derive(Copy)
+priv struct Names { close: u32, protocols: u32, clipboard: u32, targets: u32, utf8: u32, pasted: u32, drag: u32, only: u32 }
+
+priv const MOST_PASTED: u32 = 65_536
+priv const STRING: u32 = 31
+
+pub fn Window.open(o: Options) -> Window needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix } fails { x11.Error } {
+    let line = x11.Line.open()?
+    let base = line.setup.id_base
+    let w = Window { line: move line, window: base, gc: base + 2, width: o.width, height: o.height, keyboard: Keyboard { syms: [], keys: [], first: 8 }, keys_op: 0, keys_event: 0,
+        names: Names { close: 0, protocols: 0, clipboard: 0, targets: 0, utf8: 0, pasted: 0, drag: 0, only: 0 }, grip: (0, 0), copied: .None }
+    w.prepare(o) catch {
+        e => {
+            Window.close(move w)
+            fail e
+        },
+    }
+    move w
+}
+
+priv fn bad(e: x11.wire.Bad) -> x11.Error { .Broken(e.what.clone()) }
+
+priv fn Window.prepare(mut w: Window, o: Options) needs { std.sys.Net } fails { x11.Error } {
+    let s = w.line.setup
+    if s.argb_visual == 0 { fail .Missing("transparent windows") }
+    x11.wire.create_colormap(mut w.line.tx, s.id_base + 1, s.root, s.argb_visual)
+    x11.wire.create_app_window(mut w.line.tx, w.window, s.root, s.argb_visual, s.id_base + 1,
+        x11.wire.Place { x: 0, y: 0, width: o.width, height: o.height })
+    x11.wire.create_gc(mut w.line.tx, w.gc, w.window)
+    w.names = Names { close: w.line.atom("WM_DELETE_WINDOW")?, protocols: w.line.atom("WM_PROTOCOLS")?, clipboard: w.line.atom("CLIPBOARD")?,
+        targets: w.line.atom("TARGETS")?, utf8: w.line.atom("UTF8_STRING")?, pasted: w.line.atom("GHOST_PASTED")?, drag: w.line.atom("_NET_WM_MOVERESIZE")?,
+        only: w.line.atom("ONLY_WINDOW_OF_${o.app}")? }
+    let (class, title, motif, hints, sizes) = (w.line.atom("WM_CLASS")?, w.line.atom("_NET_WM_NAME")?, w.line.atom("_MOTIF_WM_HINTS")?,
+        w.line.atom("WM_NORMAL_HINTS")?, w.line.atom("WM_SIZE_HINTS")?)
+    x11.wire.change_property_text(mut w.line.tx, w.window, title, w.names.utf8, o.title)
+    x11.wire.change_property_text(mut w.line.tx, w.window, class, STRING, "${o.app}\0${o.app}\0")
+    x11.wire.change_property_u32(mut w.line.tx, w.window, w.names.protocols, x11.wire.ATOM_ATOM, [w.names.close])
+    // No frame, and one size.
+    x11.wire.change_property_u32(mut w.line.tx, w.window, motif, motif, [2, 0, 0, 0, 0])
+    let (wide, high) = (o.width.to_u32(), o.height.to_u32())
+    x11.wire.change_property_u32(mut w.line.tx, w.window, hints, sizes, [0x30, 0, 0, 0, 0, wide, high, wide, high, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    x11.wire.query_extension(mut w.line.tx, "XKEYBOARD")
+    let keys = w.line.reply()?
+    if keys[8] == 0 { fail .Missing("keyboard layouts") }
+    w.keys_op = keys[9]
+    w.keys_event = keys[10]
+    x11.wire.use_layouts(mut w.line.tx, w.keys_op)
+    let _ = w.line.reply()?
+    w.read_keys()?
+    // One of these at a time. Taking this name closes the one before, and the new one is in front.
+    x11.wire.set_selection_owner(mut w.line.tx, w.window, w.names.only)
+    x11.wire.map_window(mut w.line.tx, w.window)
+    w.line.sync()?
+}
+
+priv fn Window.read_keys(mut w: Window) needs { std.sys.Net } fails { x11.Error } {
+    x11.wire.get_keys(mut w.line.tx, w.keys_op)
+    let map = w.line.reply()?
+    w.keyboard = Keyboard.read(map.view_of()) catch { e => fail bad(e) }
+}
+
+/// What happens next, however long that takes.
+pub fn Window.next(mut w: Window) -> Input needs { std.sys.Net } fails { x11.Error } {
+    let e = w.line.event()?
+    match e[0] & 0x7f {
+        x11.wire.EXPOSE => if std.bytes.load_u16_le(e, 16) == 0 { return .Draw },
+        x11.wire.LEAVE => return .Leave,
+        x11.wire.CLIENT_MESSAGE => if std.bytes.load_u32_le(e, 8) == w.names.protocols && std.bytes.load_u32_le(e, 12) == w.names.close { return .Close },
+        x11.wire.KEY_PRESS => {
+            let h = x11.wire.hand(e) catch { e => fail bad(e) }
+            let stroke = w.keyboard.stroke(h.which, h.state)
+            if stroke != .Nothing { return .Stroke(stroke) }
+        },
+        x11.wire.MOTION => { let h = x11.wire.hand(e) catch { e => fail bad(e) }; return .Move { x: h.x.to_f32(), y: h.y.to_f32() } },
+        x11.wire.BUTTON_PRESS => {
+            let h = x11.wire.hand(e) catch { e => fail bad(e) }
+            w.grip = (h.root_x, h.root_y)
+            if h.which == 1 { return .Press { x: h.x.to_f32(), y: h.y.to_f32() } }
+            if h.which == 4 || h.which == 5 { return .Wheel(h.which == 5) }
+        },
+        x11.wire.SELECTION_NOTIFY => if std.bytes.load_u32_le(e, 20) != 0 {
+            x11.wire.take_property(mut w.line.tx, w.window, w.names.pasted, MOST_PASTED)
+            let reply = w.line.reply()?
+            let bytes = x11.wire.property_bytes(reply.view_of()) catch { e => fail bad(e) }
+            return .Paste(std.text.from_utf8_lossy(bytes.view_of()))
+        },
+        x11.wire.SELECTION_CLEAR => if std.bytes.load_u32_le(e, 12) == w.names.only { return .Close } else { w.copied = .None },
+        x11.wire.SELECTION_REQUEST => w.hand_out(x11.wire.wanted(e) catch { e => fail bad(e) })?,
+        // Another keyboard, or other layouts on it.
+        code if code == w.keys_event => w.read_keys()?,
+        _ => {},
+    }
+    .Nothing
+}
+
+/// Whether more has happened already. A picture can wait until all of that is known.
+pub fn Window.has_more(w: Window) -> bool { w.line.has_events() }
+
+/// Draws all of it. `pixels` are as for `overlay`: blue, green, red and alpha, multiplied by alpha.
+pub fn Window.draw(mut w: Window, pixels: [u8]) needs { std.sys.Net } fails { x11.Error } {
+    let row = w.width.to_u64() * 4
+    if pixels.len() != row * w.height.to_u64() { fail .Broken("the picture is not the size of the window") }
+    let rows = std.num.max((w.line.setup.max_request - 24) / row, 1)
+    let y: u64 = 0
+    while y < w.height.to_u64() {
+        let end = std.num.min(y + rows, w.height.to_u64())
+        x11.wire.put_rows(mut w.line.tx, w.window, w.gc, w.width, y.to_u16(), pixels[y * row..end * row])
+        y = end
+    }
+    // Waits until it is on the screen, so pictures never pile up.
+    w.line.sync()?
+}
+
+/// The window follows the mouse until the button is let go.
+pub fn Window.drag(mut w: Window) needs { std.sys.Net } fails { x11.Error } {
+    x11.wire.ungrab_pointer(mut w.line.tx)
+    x11.wire.tell_manager(mut w.line.tx, w.line.setup.root, w.window, w.names.drag, [w.grip.0.to_i32().to_u32(), w.grip.1.to_i32().to_u32(), 8, 1, 1])
+    w.line.flush()?
+}
+
+/// Asks for the clipboard. It comes as `Input.Paste`, if there is text on it.
+pub fn Window.paste(mut w: Window) needs { std.sys.Net } fails { x11.Error } {
+    x11.wire.convert_selection(mut w.line.tx, w.window, w.names.clipboard, w.names.utf8, w.names.pasted)
+    w.line.flush()?
+}
+
+/// Puts text on the clipboard, for as long as the window is open. GNOME and KDE keep it after that.
+pub fn Window.put_on_clipboard(mut w: Window, text: str) needs { std.sys.Net } fails { x11.Error } {
+    w.copied = .Some(text.clone())
+    x11.wire.set_selection_owner(mut w.line.tx, w.window, w.names.clipboard)
+    w.line.flush()?
+}
+
+priv fn Window.hand_out(mut w: Window, asked: x11.wire.Wanted) needs { std.sys.Net } fails { x11.Error } {
+    let given = false
+    if w.copied is .Some(text) && asked.selection == w.names.clipboard {
+        given = asked.target == w.names.utf8 || asked.target == w.names.targets
+        if asked.target == w.names.targets {
+            x11.wire.change_property_u32(mut w.line.tx, asked.requestor, asked.property, x11.wire.ATOM_ATOM, [w.names.targets, w.names.utf8])
+        } else if given { x11.wire.change_property_text(mut w.line.tx, asked.requestor, asked.property, w.names.utf8, text) }
+    }
+    x11.wire.answer_wanted(mut w.line.tx, asked, given)
+    w.line.flush()?
+}
+
+pub fn Window.close(move w: Window) needs { std.sys.Net } {
+    let Window { line, window: _, gc: _, width: _, height: _, keyboard: _, keys_op: _, keys_event: _, names: _, grip: _, copied: _ } = move w
+    x11.Line.close(move line)
+}

@@ -7,6 +7,11 @@ pub enum Do {
     /// Wait for the key and dictate. This is what `blood-ghost` alone does.
     @cli.Command(root: true)
     Listen { options: Options }
+    /// Open Ghost's window: names it should know, short words for long texts, what you said, and a few switches.
+    Window {
+        @cli.Command(help: "The name the desktop knows the Ghost by that runs", default: "blood-ghost")
+        app: str,
+    }
     /// Look up past dictations: `blood-ghost history plan` finds those with "plan" in them.
     History {
         @cli.Command(positional: true, help: "Words to look for. The newest come last")
@@ -158,6 +163,7 @@ pub fn main() -> u8 {
             provide { std.sys.Env.Fixed(move environment), std.sys.ProcSys } {
                 match what {
                     .Listen(options) => run(options, said)?,
+                    .Window { app } => open_window(app),
                     .History { words, most, clear } => {
                         if clear { forget_all()? } else { look_up(spaced(words), most)? }
                         0

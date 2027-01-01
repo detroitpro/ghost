@@ -1,0 +1,264 @@
+/// Ghost's window as pixels.
+namespace panel
+
+priv const RED: look.Light = look.Light { r: 1.0, g: 0.231, b: 0.18 }
+priv const DIM: look.Light = look.Light { r: 0.82, g: 0.6, b: 0.553 }
+priv const SOFT: look.Light = look.Light { r: 0.88, g: 0.7, b: 0.665 }
+priv const DEEP: look.Light = look.Light { r: 0.518, g: 0.086, b: 0.059 }
+priv const EDGE: look.Light = look.Light { r: 0.416, g: 0.102, b: 0.082 }
+priv const THREAD: look.Light = look.Light { r: 0.165, g: 0.027, b: 0.024 }
+priv const DARK: look.Light = look.Light { r: 0.07, g: 0.012, b: 0.014 }
+
+/// What is under everything and never changes: the night, and a red glow where Ghost floats.
+pub struct Brush { pub letters: look.Letters, priv tall: look.Letters, priv ground: look.Canvas }
+
+priv const ALL: look.Box = look.Box { left: 0.0, top: 0.0, width: 760.0, height: 500.0 }
+
+/// Fails only when a font in the program is broken, which a test would notice.
+pub fn Brush.new() -> Brush fails { text.font.Error, std.Malformed } {
+    let ground = look.Canvas.sized(WIDTH, HEIGHT)
+    ground.round(ALL, 14.0, EDGE, 1.0)
+    for y in 1..499i64 {
+        for x in 1..759i64 {
+            let inside = std.f32.clamp(look.depth(x.to_f32() + 0.5, y.to_f32() + 0.5, look.Box { left: 1.0, top: 1.0, width: 758.0, height: 498.0 }, 13.0) + 0.5, 0.0, 1.0)
+            let (dx, dy) = ((x.to_f32() - 100.0) / 500.0, (y.to_f32() - 110.0) / 400.0)
+            let near = std.f32.clamp(1.0 - std.f32.sqrt(dx * dx + dy * dy), 0.0, 1.0)
+            let glow = near * near
+            ground.over(x, y, look.Light { r: 0.028 + 0.19 * glow, g: 0.008 + 0.012 * glow, b: 0.012 + 0.008 * glow }, inside)
+        }
+    }
+    ground.round(look.Box { left: SIDE, top: 1.0, width: 1.0, height: 498.0 }, 0.0, THREAD, 1.0)
+    Brush { letters: look.Letters.new()?, tall: look.Letters.tall()?, ground: move ground }
+}
+
+/// Small capitals with room between them.
+priv fn Brush.caps(mut b: Brush, mut on: look.Canvas, line: str, x: f32, y: i64) {
+    let at = x
+    for c in line.chars() {
+        let one = ""
+        one.push_char(c)
+        b.letters.draw(mut on, one, at, y, 11.5, RED, 0.95)
+        at += b.letters.width(one, 11.5) + 1.3
+    }
+}
+
+priv fn Brush.say(mut b: Brush, mut on: look.Canvas, line: str, x: f32, y: f32, size: f32, colour: look.Light) {
+    b.letters.draw(mut on, line, x, y.to_i64(), size, colour, 1.0)
+}
+
+/// A line around a dark box.
+priv fn frame(mut on: look.Canvas, b: look.Box, r: f32, edge: look.Light, fill: look.Light) {
+    on.round(b, r, edge, 1.0)
+    on.round(look.Box { left: b.left + 1.0, top: b.top + 1.0, width: b.width - 2.0, height: b.height - 2.0 }, r - 1.0, fill, 1.0)
+}
+
+priv fn cross(mut on: look.Canvas, x: f32, y: f32, reach: f32, colour: look.Light) {
+    for row in (y - reach - 1.0).to_i64()..(y + reach + 2.0).to_i64() {
+        for column in (x - reach - 1.0).to_i64()..(x + reach + 2.0).to_i64() {
+            let (dx, dy) = (column.to_f32() + 0.5 - x, row.to_f32() + 0.5 - y)
+            if std.f32.max(std.f32.abs(dx), std.f32.abs(dy)) > reach { continue }
+            let far = std.f32.min(std.f32.abs(dx - dy), std.f32.abs(dx + dy)) * 0.707
+            on.over(column, row, colour, std.f32.clamp(1.3 - far, 0.0, 1.0))
+        }
+    }
+}
+
+/// Draws the window as it is now.
+pub fn Panel.draw(mut p: Panel, mut b: Brush, mut on: look.Canvas) {
+    p.stale = false
+    on.pixels = b.ground.pixels.clone()
+    on.ghost(93.0, 84.0, 104.0, p.gaze.x, p.gaze.y)
+    let (title, colour) = match p.page { .Words => ("YOUR WORDS", RED), .History => ("WHAT YOU SAID", RED), .Switches => ("SWITCHES", RED) }
+    b.tall.glow(mut on, title, LEFT, 66, 50.0, colour)
+    let view = p.view()
+    let under = p.under()
+    on.only(view)
+    if p.page is .Words { p.headlines(mut b, mut on) }
+    for q in p.places() {
+        on.only(if q.rolls { view } else { look.EVERYWHERE })
+        let warm = under == .Some(q.spot)
+        p.part(mut b, mut on, q, warm)
+        let here = p.by_key && p.focus == .Some(q.spot)
+        if here && !(q.spot is .Field(_)) { ring(mut on, q.at) }
+    }
+    on.only(look.EVERYWHERE)
+    if p.page is .History { b.say(mut on, "Keep it", LEFT, 471.0, 13.0, DIM) }
+    if p.page is .History && p.past.is_empty() {
+        let (first, second) = if !p.searched().trim().is_empty() { ("Nothing. Not a whisper.", "Nothing you said has that in it.") }
+            else if p.taste.history_days == 0 { ("Ghost forgets everything at once.", "Choose below how long it may remember.") }
+            else { ("Dead silence.", "What you dictate turns up here.") }
+        b.say(mut on, first, LEFT, 172.0, 17.0, look.INK)
+        b.say(mut on, second, LEFT, 196.0, 13.5, DIM)
+    }
+    if p.page is .Switches && !p.version.is_empty() { b.say(mut on, "Ghost ${p.version}", LEFT, 471.0, 13.0, DIM) }
+    if !p.note.is_empty() {
+        let lines = b.letters.lines(p.note, 13.5, RIGHT - LEFT - 28.0)
+        let high = 20.0 * lines.len().to_f32() + 16.0
+        frame(mut on, look.Box { left: LEFT - 6.0, top: 488.0 - high, width: RIGHT - LEFT + 12.0, height: high }, 9.0, RED, DARK)
+        for i in 0..lines.len() { b.say(mut on, lines[i], LEFT + 8.0, 488.0 - high + 22.0 + 20.0 * i.to_f32(), 13.5, look.INK) }
+    }
+}
+
+/// Where someone is who uses the keyboard.
+priv fn ring(mut on: look.Canvas, b: look.Box) {
+    for y in (b.top - 1.0).to_i64()..(b.top + b.height + 1.0).to_i64() {
+        for x in (b.left - 1.0).to_i64()..(b.left + b.width + 1.0).to_i64() {
+            let d = look.depth(x.to_f32() + 0.5, y.to_f32() + 0.5, b, 8.0)
+            on.over(x, y, look.INK, std.f32.clamp(1.5 - std.f32.abs(d - 1.0), 0.0, 1.0) * 0.9)
+        }
+    }
+}
+
+priv fn Panel.headlines(p: Panel, mut b: Brush, mut on: look.Canvas) {
+    let parts = p.parts()
+    b.caps(mut on, "NAMES IT SHOULD KNOW", LEFT, parts.names.to_i64() - 8)
+    b.caps(mut on, "SAY A LITTLE, GET A LOT", LEFT, parts.snippets.to_i64() - 8)
+}
+
+priv fn Panel.part(p: Panel, mut b: Brush, mut on: look.Canvas, q: Place, warm: bool) {
+    let (x, y, right) = (q.at.left, q.at.top, q.at.left + q.at.width)
+    match q.spot {
+        .Page(page) => {
+            let here = page == p.page
+            if here {
+                for i in 0..SIDE.to_i64() { on.round(look.Box { left: i.to_f32(), top: y, width: 1.0, height: q.at.height }, 0.0, RED, 0.3 * (1.0 - i.to_f32() / SIDE)) }
+                on.round(look.Box { left: 1.0, top: y, width: 3.0, height: q.at.height }, 0.0, RED, 1.0)
+            }
+            b.say(mut on, match page { .Words => "Words", .History => "History", .Switches => "Switches" }, 28.0, y + 22.0, 14.5, if here || warm { look.INK } else { DIM })
+        },
+        .Key => {
+            let wide = std.f32.min(std.f32.max(b.letters.width(p.key, 14.0) + 18.0, 34.0), 84.0)
+            on.round(look.Box { left: x + 8.0, top: y + 6.0, width: wide, height: 31.0 }, 7.0, THREAD, 1.0)
+            frame(mut on, look.Box { left: x + 8.0, top: y + 3.0, width: wide, height: 31.0 }, 7.0, RED, DARK)
+            b.letters.draw(mut on, b.letters.fitted(p.key, 14.0, wide - 8.0), x + 8.0 + std.f32.max((wide - b.letters.width(p.key, 14.0)) / 2.0, 4.0), y.to_i64() + 24, 14.0, RED, 1.0)
+            b.say(mut on, "your key", x + wide + 18.0, y + 16.0, 12.0, DIM)
+            b.say(mut on, "Change", x + wide + 18.0, y + 31.0, 12.0, if warm { look.INK } else { RED })
+        },
+        .Close => cross(mut on, x + 16.0, y + 16.0, 5.5, if warm { look.INK } else { DIM }),
+        .Field(n) => p.field(mut b, mut on, n, q, warm),
+        .AddName => button(mut b, mut on, q.at, "Add", !p.fields[TERM].letters.is_empty(), warm),
+        .AddSnippet => button(mut b, mut on, q.at, "Add", !p.fields[SAY].letters.is_empty() && !p.fields[WRITE].letters.is_empty(), warm),
+        .Name(i) => {
+            let t = p.taste.dictionary[i]
+            let heard = ""
+            for s in t.sounds_like { heard.push(if heard.is_empty() { "when it hears “$s”" } else { ", “$s”" }) }
+            if heard.is_empty() { heard = "always written like this" }
+            entry(mut b, mut on, y, t.term, heard, true, warm)
+        },
+        .Snippet(i) => {
+            let s = p.taste.snippets[i]
+            entry(mut b, mut on, y, s.say, s.write.replace("\n", " · "), s.enabled, warm)
+        },
+        .DropName(_) | .DropSnippet(_) => cross(mut on, right - 11.0, y + 15.0, 4.5, if warm { look.INK } else { DEEP }),
+        .Said(i) => {
+            let r = p.past[i]
+            if warm { on.round(q.at, 8.0, RED, 0.08) }
+            b.say(mut on, r.when, LEFT, y + 19.0, 12.0, DIM)
+            let done = p.copied == .Some(i)
+            if warm || done {
+                let word = if done { "copied" } else { "copy" }
+                b.say(mut on, word, RIGHT - b.letters.width(word, 12.0), y + 19.0, 12.0, RED)
+            }
+            for j in 0..r.lines.len() {
+                let foot = y + 38.0 + 20.0 * j.to_f32()
+                b.mark(mut on, r.lines[j], p.searched(), foot)
+                b.say(mut on, r.lines[j], LEFT, foot, WORDS, look.INK)
+            }
+            thread(mut on, y + q.at.height - 1.0)
+        },
+        .Keep(days) => {
+            let here = p.taste.history_days == days
+            let word = match days { 0 => "not at all", 7 => "7 days", 30 => "30 days", _ => "forever" }
+            frame(mut on, q.at, 7.0, if here || warm { RED } else { EDGE }, if here { RED } else { DARK })
+            b.say(mut on, word, x + (q.at.width - b.letters.width(word, 12.5)) / 2.0, y + 18.5, 12.5, if here { look.NIGHT } else { SOFT })
+        },
+        .Bury => {
+            let word = if p.sure { "Really? All of it?" } else { "Bury everything" }
+            b.say(mut on, word, right - b.letters.width(word, 13.0), y + 19.0, 13.0, if warm || p.sure { look.INK } else { RED })
+        },
+        .Look => b.say(mut on, "Look now", right - b.letters.width("Look now", 13.0), y + 19.0, 13.0, if warm { look.INK } else { RED }),
+        .Quiet => b.switch_row(mut on, q.at, "Quiet, please", "Music pauses and the speaker is muted while you talk.", p.taste.quiet, warm),
+        .Login => b.switch_row(mut on, q.at, "Rise when I log in", "Ghost starts by itself and waits for your key.", p.login, warm),
+        .Updates => b.switch_row(mut on, q.at, "Look for fresh blood", "Once a day it asks GitHub. Nothing about you goes along.", p.taste.updates, warm),
+    }
+}
+
+priv fn thread(mut on: look.Canvas, y: f32) { on.round(look.Box { left: LEFT, top: std.f32.floor(y), width: RIGHT - LEFT, height: 1.0 }, 0.0, THREAD, 1.0) }
+
+priv fn entry(mut b: Brush, mut on: look.Canvas, y: f32, first: str, second: str, used: bool, warm: bool) {
+    if warm { on.round(look.Box { left: LEFT - 10.0, top: y, width: RIGHT - LEFT + 20.0, height: ROW - 1.0 }, 8.0, RED, 0.08) }
+    b.say(mut on, b.letters.fitted(first, WORDS, 176.0), LEFT, y + 22.0, WORDS, if used { look.INK } else { DIM })
+    b.say(mut on, b.letters.fitted(second, WORDS, 280.0), SECOND, y + 22.0, WORDS, if used { SOFT } else { EDGE })
+    thread(mut on, y + ROW - 1.0)
+}
+
+priv fn button(mut b: Brush, mut on: look.Canvas, at: look.Box, word: str, ready: bool, warm: bool) {
+    if ready { on.round(at, 8.0, if warm { look.MESSAGE } else { RED }, 1.0) } else { frame(mut on, at, 8.0, if warm { RED } else { DEEP }, DARK) }
+    b.say(mut on, word, at.left + (at.width - b.letters.width(word, WORDS)) / 2.0, at.top + 23.0, WORDS, if ready { look.NIGHT } else { RED })
+}
+
+priv fn Panel.field(p: Panel, mut b: Brush, mut on: look.Canvas, n: u64, q: Place, warm: bool) {
+    let here = p.focus == .Some(.Field(n))
+    let view = if q.rolls { p.view() } else { look.EVERYWHERE }
+    if here { on.round(look.Box { left: q.at.left - 3.0, top: q.at.top - 3.0, width: q.at.width + 6.0, height: q.at.height + 6.0 }, 11.0, RED, 0.22) }
+    frame(mut on, q.at, 8.0, if here { RED } else if warm { DIM } else { EDGE }, DARK)
+    let inner = look.Box { left: q.at.left + 11.0, top: q.at.top, width: q.at.width - 22.0, height: q.at.height }
+    on.only(view.and(inner))
+    let f = p.fields[n]
+    let foot = q.at.top + 23.0
+    if f.letters.is_empty() {
+        let hint = match n { TERM => "A name", SOUNDS => "What it hears instead", SAY => "You say", WRITE => "Ghost writes", _ => "Look for a word" }
+        b.say(mut on, hint, inner.left + (if here { 4.0 } else { 0.0 }), foot, WORDS, look.Light { r: 0.66, g: 0.467, b: 0.435 })
+    }
+    let before = b.letters.width(f.before().replace("\n", "·"), WORDS)
+    // A long text moves along, so that the cursor stays in the field.
+    let shift = if here { std.f32.max(before + 3.0 - inner.width, 0.0) } else { 0.0 }
+    b.say(mut on, f.text().replace("\n", "·"), inner.left - shift, foot, WORDS, look.INK)
+    if here { on.round(look.Box { left: std.f32.floor(inner.left - shift + before), top: q.at.top + 9.0, width: 2.0, height: 18.0 }, 0.0, RED, 1.0) }
+    on.only(view)
+}
+
+priv fn small(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let sign: u32 = std.text.lower_char(c)
+        out.push(sign)
+    }
+    out
+}
+
+/// Blood behind each word someone looks for.
+priv fn Brush.mark(mut b: Brush, mut on: look.Canvas, line: str, search: str, foot: f32) {
+    let signs = small(line)
+    for word in search.split(" ") {
+        let wanted = small(word)
+        if wanted.is_empty() || wanted.len() > signs.len() { continue }
+        for at in 0..signs.len() - wanted.len() + 1 {
+            if signs.slice(at, at + wanted.len()) != wanted { continue }
+            let before = ""
+            let found = ""
+            let i: u64 = 0
+            for c in line.chars() {
+                if i < at { before.push_char(c) } else if i < at + wanted.len() { found.push_char(c) }
+                i += 1
+            }
+            on.round(look.Box { left: LEFT + b.letters.width(before, WORDS) - 2.0, top: foot - 15.0, width: b.letters.width(found, WORDS) + 4.0, height: 20.0 }, 3.0, DEEP, 1.0)
+        }
+    }
+}
+
+priv fn Brush.switch_row(mut b: Brush, mut on: look.Canvas, at: look.Box, title: str, more: str, is_on: bool, warm: bool) {
+    if warm { on.round(look.Box { left: at.left, top: at.top, width: at.width, height: at.height - 1.0 }, 8.0, RED, 0.08) }
+    b.say(mut on, title, LEFT, at.top + 28.0, 15.0, look.INK)
+    b.say(mut on, more, LEFT, at.top + 50.0, 13.0, DIM)
+    let s = look.Box { left: RIGHT - 50.0, top: at.top + 22.0, width: 50.0, height: 27.0 }
+    if is_on {
+        on.round(look.Box { left: s.left - 4.0, top: s.top - 4.0, width: 58.0, height: 35.0 }, 17.5, RED, 0.2)
+        on.round(s, 13.5, RED, 1.0)
+        on.round(look.Box { left: s.left + 28.0, top: s.top + 5.0, width: 17.0, height: 17.0 }, 8.5, look.INK, 1.0)
+    } else {
+        frame(mut on, s, 13.5, DEEP, THREAD)
+        on.round(look.Box { left: s.left + 5.0, top: s.top + 5.0, width: 17.0, height: 17.0 }, 8.5, DEEP, 1.0)
+    }
+    thread(mut on, at.top + at.height - 1.0)
+}

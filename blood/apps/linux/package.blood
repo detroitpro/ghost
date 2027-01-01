@@ -14,9 +14,11 @@ Package {
         Dep { name: "look", caps: [] }
         Dep { name: "text.font", source: .Blood }
         Dep { name: "overlay", caps: [.Env, .Fs, .Net] }
+        Dep { name: "panel", caps: [.Env, .Fs, .Net] }
         Dep { name: "pulse", caps: [.Clock, .Env, .Fs, .Net] }
         Dep { name: "tinyasr", caps: [.Scheduler] }
         Dep { name: "update", caps: [] }
+        Dep { name: "window", caps: [.Env, .Fs, .Net] }
         Dep { name: "x11", caps: [.Env, .Fs, .Net] }
     ]
 }

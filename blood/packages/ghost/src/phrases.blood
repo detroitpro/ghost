@@ -20,6 +20,8 @@ pub struct Taste {
     pub history_days: u32 = 7
     /// Whether Ghost looks for new versions of itself.
     pub updates: bool = true
+    /// Whether music pauses and the speaker is muted while someone dictates.
+    pub quiet: bool = true
 }
 
 priv struct Phrase { said: Vec<std.text.Char>, written: str }
@@ -77,7 +79,10 @@ pub fn Words.polish(w: Words, taste: Taste) -> Words {
     for t in taste.dictionary {
         // The term itself too, for its capitals.
         add(mut names, t.term, plain_text(t.term, false))
-        for s in t.sounds_like { add(mut names, s, plain_text(t.term, false)) }
+        let written = plain_text(t.term, false)
+        for s in t.sounds_like { add(mut names, s, written) }
+        // Heard right, but perhaps not with the right capitals.
+        if t.sounds_like.is_empty() { add(mut names, t.term, written) }
     }
     let texts: Vec<Phrase> = []
     for s in taste.snippets { if s.enabled { add(mut texts, s.say, plain_text(s.write, true)) } }

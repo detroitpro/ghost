@@ -7,7 +7,7 @@ priv fn note() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("XDG
 pub fn keep_quiet(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     unmute()
     while (try w.quiet.recv()) is .Ok(quiet) {
-        if !quiet { continue }
+        if !quiet || !taste().quiet { continue }
         let paused = pause()
         mute()
         // Until it may be as it was, or Ghost stops.

@@ -16,10 +16,13 @@ priv fn quoted(path: str) -> str {
     out
 }
 
-/// The same file, but it starts `path`.
+/// The same file, but it starts `path`, or opens its window where the file did that.
 priv fn starting(entry: str, path: str) -> str {
     let out = ""
-    for line in entry.trim().split("\n") { out.push(if line.starts_with("Exec=") { "Exec=${quoted(path)}\n" } else { "$line\n" }) }
+    for line in entry.trim().split("\n") {
+        let more = if line.ends_with(" window") { " window" } else { "" }
+        out.push(if line.starts_with("Exec=") { "Exec=${quoted(path)}$more\n" } else { "$line\n" })
+    }
     out
 }
 
@@ -49,16 +52,69 @@ pub fn move_in(s: Seat) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             put(std.path.join(data, file), std.sys.Fs.read_text(std.path.join(ours, file))?)?
         }
         if std.sys.Fs.exists(login)? { put(login, starting(std.sys.Fs.read_text(login)?, path))? }
-        else if first { put(login, std.sys.Fs.read_text(std.path.join(data, "applications/$NAME.desktop"))?)? }
+        else if first { put(login, login_entry(path))? }
     } catch {
         std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("Ghost isn't in the menu: $path: $kind"),
         std.Malformed { .. } => std.sys.Stdio.eprintln("Ghost isn't in the menu: a file isn't text"),
     }
 }
 
+/// What the desktop starts at login. Without a window.
+priv fn login_entry(path: str) -> str {
+    "[Desktop Entry]\nType=Application\nName=Ghost\nExec=${quoted(path)}\nIcon=$NAME\nTerminal=false\nNoDisplay=true\n"
+}
+
+priv fn is_off(entry: str) -> bool {
+    for line in entry.split("\n") { if line.trim() == "Hidden=true" || line.trim() == "X-GNOME-Autostart-enabled=false" { return true } }
+    false
+}
+
+/// The same entry, switched on or off the way desktops do it.
+priv fn switched(entry: str, on: bool) -> str {
+    let out = ""
+    for line in entry.trim().split("\n") {
+        if line.starts_with("Hidden=") || line.starts_with("X-GNOME-Autostart-enabled=") { continue }
+        out.push("$line\n")
+        if !on && line == "[Desktop Entry]" { out.push("Hidden=true\n") }
+    }
+    out
+}
+
+/// The user's own file, which counts before that of a package.
+priv fn own_login() -> str needs { std.sys.Env } {
+    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".config")
+    std.path.join(config, "autostart/$NAME.desktop")
+}
+
+priv const EVERYONES_LOGIN: str = "/etc/xdg/autostart/blood-ghost.desktop"
+
+priv fn login_file() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for path in [own_login(), EVERYONES_LOGIN] {
+        let text: Option<str> = try std.sys.Fs.read_text(path)
+        if text.is_some() { return text }
+    }
+    .None
+}
+
+/// Whether Ghost starts when the user logs in.
+pub fn starts_at_login() -> bool needs { std.sys.Env, std.sys.Fs } {
+    if login_file() is .Some(entry) { !is_off(entry) } else { false }
+}
+
+pub fn start_at_login(on: bool, path: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    put(own_login(), switched(login_file() ?? login_entry(path), on))?
+}
+
 test "an entry starts the file wherever it is, whatever it is called" {
     let entry = "[Desktop Entry]\nName=Ghost\nExec=ghost\nIcon=x\n"
     assert starting(entry, "/home/me/Ghost.AppImage") == "[Desktop Entry]\nName=Ghost\nExec=\"/home/me/Ghost.AppImage\"\nIcon=x\n"
     assert starting(starting(entry, "/a"), "/b") == starting(entry, "/b")
+    assert starting("Exec=ghost window", "/a") == "Exec=\"/a\" window\n" && starting("Exec=\"/b\" window", "/a") == "Exec=\"/a\" window\n"
     assert quoted("/a b/100%/$5") == "\"/a b/100%%/\\\\$5\""
+}
+
+test "starting at login can be switched off and on again" {
+    let entry = login_entry("/usr/bin/ghost")
+    assert !is_off(entry) && is_off(switched(entry, false)) && switched(switched(entry, false), true) == entry
+    assert is_off("[Desktop Entry]\nX-GNOME-Autostart-enabled=false") && !is_off(switched("[Desktop Entry]\nX-GNOME-Autostart-enabled=false", true))
 }

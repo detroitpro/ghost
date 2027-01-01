@@ -12,9 +12,14 @@ pub struct Letters {
 }
 
 /// Fails only when the font in the program is broken, which a test would notice.
-pub fn Letters.new() -> Letters fails { text.font.Error, std.Malformed } {
+pub fn Letters.new() -> Letters fails { text.font.Error, std.Malformed } { Letters.of(INTER)? }
+
+/// Tall narrow capitals, for what the film and the website say loudest.
+pub fn Letters.tall() -> Letters fails { text.font.Error, std.Malformed } { Letters.of(CASLON)? }
+
+priv fn Letters.of(font: str) -> Letters fails { text.font.Error, std.Malformed } {
     let store = text.font.Store.new()
-    let face = store.insert(std.enc.base64_decode_vec(std.bytes.of_str(INTER), .Standard)?)?
+    let face = store.insert(std.enc.base64_decode_vec(std.bytes.of_str(font), .Standard)?)?
     Letters { store: move store, face, scratch: text.font.Scratch.new(), kept: Map.new() }
 }
 
@@ -166,5 +171,57 @@ pub fn Letters.draw(mut l: Letters, mut on: Canvas, line: str, x: f32, y: i64, s
             }
         }
         pen += advance
+    }
+}
+
+/// How much of a line fits into `width` pixels, with three dots when that isn't all.
+pub fn Letters.fitted(mut l: Letters, line: str, size: f32, width: f32) -> str {
+    if l.width(line, size) <= width { return line.clone() }
+    let dots = l.width("…", size)
+    let out = ""
+    let x: f32 = 0.0
+    for sign in line.chars() {
+        x += l.want(sign, size, 0)
+        if x + dots > width { break }
+        out.push_char(sign)
+    }
+    "$out…"
+}
+
+/// A line with light around it.
+pub fn Letters.glow(mut l: Letters, mut on: Canvas, line: str, x: f32, y: i64, size: f32, colour: Light) {
+    let edge: i64 = 16
+    let (width, height) = (std.f32.ceil(l.width(line, size)).to_i64() + 2 * edge, std.f32.ceil(size * 1.3).to_i64() + 2 * edge)
+    let mask = Canvas.sized(width.to_u16(), height.to_u16())
+    let foot = height - edge - (size * 0.3).to_i64()
+    l.draw(mut mask, line, edge.to_f32(), foot, size, Light { r: 1.0, g: 1.0, b: 1.0 }, 1.0)
+    let light: Vec<f32> = Vec.with_capacity((width * height).to_u64())
+    for i in 0..(width * height).to_u64() { light.push(mask.pixels[i * 4 + 3].to_f32() / 255.0) }
+    // Twice along the rows and down the columns: near enough to round.
+    for _ in 0..2u64 {
+        smear(mut light, height, width, width, 1)
+        smear(mut light, width, height, 1, width)
+    }
+    for row in 0..height {
+        for column in 0..width {
+            let a = light[(row * width + column).to_u64()]
+            if a > 0.004 { on.over(x.to_i64() - edge + column, y - foot + row, colour, std.f32.min(a * 0.8, 0.6)) }
+        }
+    }
+    l.draw(mut on, line, x, y, size, colour, 1.0)
+}
+
+/// Spreads each value over its neighbours, in `lines` lines of `long` values that are `step` apart.
+priv fn smear(mut v: Vec<f32>, lines: i64, long: i64, next: i64, step: i64) {
+    let reach: i64 = 5
+    for line in 0..lines {
+        let old: Vec<f32> = [v[(line * next + i * step).to_u64()] for i in 0..long]
+        let sum: f32 = 0.0
+        for i in 0..std.num.min(reach, long) { sum += old[i.to_u64()] }
+        for i in 0..long {
+            if i + reach < long { sum += old[(i + reach).to_u64()] }
+            v[(line * next + i * step).to_u64()] = sum / (2 * reach + 1).to_f32()
+            if i - reach >= 0 { sum -= old[(i - reach).to_u64()] }
+        }
     }
 }

@@ -6,18 +6,34 @@ priv const NEVER: u64 = 1 << 62
 
 /// Passes on what happens to the dictation key, until the desktop is gone.
 pub fn watch_key(app: str, key: str, w: Wires)
-    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { desktop.Refusal } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { desktop.Refusal } {
     defer w.presses.close()
     let p = desktop.Portal.open(app, false)?
     defer desktop.Portal.close(move p)
     let bound = p.bind("dictate", "Dictate (hold to talk, or tap)", key, desktop.QUESTION)?
+    note_key(app, bound.trigger)
     // One question at a time, and none in the middle of a dictation.
     let _ = w.wanted.send(.Ask(bound.trigger.clone()))
     loop {
-        if p.press(bound.session, "dictate", NEVER)? is .Some(down) {
-            let _ = w.presses.send(.Some(ghost.Press { down, at: std.sys.Clock.now() }))
+        match p.press(bound.session, "dictate", NEVER)? {
+            .Some(.Changed(trigger)) => note_key(app, trigger),
+            .Some(press) => { let _ = w.presses.send(.Some(ghost.Press { down: press == .Down, at: std.sys.Clock.now() })) },
+            .None => {},
         }
     }
+}
+
+/// Where the key is written down for Ghost's window, until the user logs out.
+priv fn key_note(app: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "$app.key") }
+
+priv fn note_key(app: str, trigger: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    std.sys.write_text(key_note(app), trigger) catch { e => std.sys.Stdio.eprintln("the window won't know the key: ${e.kind}") }
+}
+
+/// The key as the window shows it: "F9" for "Press F9". Empty when nobody knows.
+pub fn noted_key(app: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let words = std.sys.Fs.read_text(key_note(app)) catch { std.sys.IoError { .. } | std.Malformed { .. } => return "" }
+    words.trim().replace("Press ", "")
 }
 
 @derive(Eq, Show)
@@ -69,7 +85,7 @@ priv fn hold_escape(app: str, w: Wires, hold: bool)
     defer desktop.Portal.close(move p)
     let bound = p.bind("cancel", "Stop dictating (nothing is kept)", "Escape", desktop.QUESTION)?
     while hold && w.wanted.try_recv() is .Err(.Empty) {
-        if p.press(bound.session, "cancel", 50 * MS)? == .Some(true) { w.escaped.with { p => p.store(true, .Release) } }
+        if p.press(bound.session, "cancel", 50 * MS)? == .Some(.Down) { w.escaped.with { p => p.store(true, .Release) } }
     }
     p.end(bound.session)
 }

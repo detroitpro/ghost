@@ -11,8 +11,8 @@ i5-11600K from 2021, without using a graphics card.
 | Say | Exactly | Against the Rust version |
 |---|---|---|
 | **0.3 GB of memory** | 295 MB, at most 313 MB; 325 MB after an afternoon of real use | 2.9 GB (2.6 GB for `ghostd`, 0.33 GB for the desktop app): **9 times less** |
-| **47 MB, everything included** | program 6.9 MB, speech model 38.3 MB, voice detector 2.2 MB | 2.5 GB (72 MB installed, 2.4 GB for the speech model): **50 times less** |
-| **One download of 39 MB, and it works** | 38.5 MB for Debian and Ubuntu, 39.3 MB as an AppImage; the package has the speech model in it and needs only the C library (glibc 2.38: Ubuntu 24.04 and 26.04, Debian 13) | 82 MB, then 2.4 GB for the speech model |
+| **48 MB, everything included** | program 7.4 MB, speech model 38.3 MB, voice detector 2.2 MB. It was 47 MB until January 1, 2027, and the film says so | 2.5 GB (72 MB installed, 2.4 GB for the speech model): **50 times less** |
+| **One download of 39 MB, and it works** | 38.7 MB for Debian and Ubuntu, 39.6 MB as an AppImage; the package has the speech model in it and needs only the C library (glibc 2.38: Ubuntu 24.04 and 26.04, Debian 13) | 82 MB, then 2.4 GB for the speech model |
 | **Nothing runs until you press the key** | 0.0% of one core: 1.5 milliseconds of processor time in 45 seconds, microphone closed | not measured |
 | **Your voice never leaves your computer** | the program connects to no other computer. Once a day, and when its window opens, it has `curl` ask GitHub for the number of the newest version, with nothing about you in the question, and you can turn that off. The speech model couldn't connect even if it wanted to: its package has no network access (`caps`). The microphone's package does, because a socket on this computer counts as one | the same promise |
 | **Ready in a second** | 0.9 to 1.0 s from starting the program to the key working, model loaded | not measured |
@@ -23,12 +23,13 @@ i5-11600K from 2021, without using a graphics card.
 |---|---|---|
 | Asking for the microphone to the first sound | 0.05 to 0.09 s | 0.20 s for half of them, counted from the key press |
 | Letting go of the key to the words in the field | 0.09 s for half of them after a short pause, 0.20 s right at the last word, 0.26 s at worst. The same sentence of 4 s each time | 0.46 s for half of them, 1.2 s for nine in ten, in 251 real dictations |
-| Processor time for a dictation of 4.3 s | 2.1 s: it reads along to show the words | not measured |
+| Starting to talk to the first word in the bubble | about 0.9 s for half of them, 1.3 s for nine in ten, in 22 recordings in English | not measured |
+| Processor time for a dictation of 4.3 s | 0.9 s. It was 2.2 s before the live mode, when Ghost read everything again and again to show the words | not measured |
 | Reading 10 s of speech | about 0.8 s on one busy core | not measured |
 | Finding the text field with the keyboard | about 0.01 s | not measured |
 | Programs that run | 1 | 2 |
 | Memory for the window with the settings | 13 to 15 MB, only while it is open | 0.33 GB for the desktop app, which always ran |
-| Lines of code, tests included | 12,000 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
+| Lines of code, tests included | 13,000 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
 
 ## How many words are wrong
 
@@ -51,6 +52,10 @@ The other languages, in a small test: 12 recordings from the news each, 200 to 3
 | Indonesian 5.9% | Ukrainian 6.1% | Italian 6.3% | Portuguese 7.0% | Azerbaijani 7.3% |
 | Czech 7.6% | Turkish 9.4% | French 9.8% | Malay 11.2% | English 6.4% |
 
+**The live mode by itself** gets more words wrong than reading whole, which is why Ghost never types what it hears. In the same test, 10
+recordings each, read whole and live: English 6.2% and 10.0%, German 3.3% and 8.6%, French 9.6% and 16.4%, Spanish 3.8% and 4.7%,
+Russian 4.1% and 6.2%. In the other ten languages it is 1 to 4 points behind, and in Turkish 1 ahead, which is luck.
+
 ## Don't say yet
 
 - **How many times faster than the Rust version it is.** Its 0.46 s are from 251 real dictations of any length, and the numbers here
@@ -58,6 +63,7 @@ The other languages, in a small test: 12 recordings from the news each, 200 to 3
 - **That it is as accurate as Parakeet.** It isn't: about 8 words in 100 are wrong against 6. The Rust version uses the full-size
   Parakeet, which wasn't tested on these recordings.
 - **Anything about other apps.** Nobody measured it.
+- **"Live words are as good as the typed ones."** They aren't, and they change: see above.
 - **"Ghost never uses the internet."** It looks for new versions. What never leaves is your voice and your words.
 - **"50 times less"** counts the speech model. The program alone is 11 times smaller.
 

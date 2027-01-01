@@ -11,6 +11,40 @@ priv fn first_char(s: str) -> u32 {
 }
 
 
+/// The moment the last piece with text in it was heard.
+pub fn last_moment(toks: [Heard]) -> Option<u64> {
+    let i = toks.len()
+    while i > 0 {
+        i -= 1
+        if toks[i].id != EOU { return .Some(toks[i].at) }
+    }
+    .None
+}
+
+/// A word, and the moments it began and ended.
+pub struct Timed { pub word: str, pub from: u64, pub to: u64 }
+
+/// As `words_of`, with the moments of each.
+pub fn timed_words(pieces: [str], toks: [Heard]) -> Vec<Timed> {
+    let out: Vec<Timed> = []
+    let k: u64 = 0
+    while k < toks.len() {
+        let n = k + 1
+        while n < toks.len() && !(toks[n].id < pieces.len() && pieces[toks[n].id].starts_with(BEGINS)) { n += 1 }
+        let words = words_of(pieces, [h.id for h in toks[k..n]])
+        if words.len() > 0 { out.push(Timed { word: words[0].clone(), from: toks[k].at, to: last_moment(toks[k..n]) ?? toks[k].at }) }
+        k = n
+    }
+    out
+}
+
+/// A word as it is compared: small letters and digits only.
+pub fn bare(w: str) -> str {
+    let s = ""
+    for c in w.chars() { if std.text.is_alphanumeric(c) { s.push_char(std.text.lower_char(c)) } }
+    s
+}
+
 /// What a piece has in front when it begins a word.
 priv const BEGINS: str = "\u{2581}"
 

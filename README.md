@@ -4,17 +4,26 @@
 Free, open source, and written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
 
 <p align="center">
-  <img src="docs/screenshots/bubble.png" width="600" alt="Ghost's bubble below a text field shows the words as they are read">
+  <img src="docs/screenshots/live.gif" width="600" alt="Someone talks, and Ghost's bubble shows each word in red. In a pause they turn white, and at the end the sentence is in the text field">
 </p>
 
 | | |
 |---|---|
 | **0.3 GB** of memory | with the speech model loaded. The version before this one, in Rust, took 2.9 GB |
-| **47 MB** on the disk | speech model and all |
+| **48 MB** on the disk | speech model and all |
 | **0%** of the processor | while you don't talk. The microphone is closed until you press the key |
 | **Nothing** you say leaves the computer | the speech model runs on it. No account, no telemetry |
 
 How we measured: [docs/numbers.md](docs/numbers.md).
+
+## Live mode
+
+**Each word shows up while you are already saying the next.** What was just heard is red. When you pause, Ghost reads it again as a
+whole, fixes what it got wrong, and it turns white. Only that second reading gets into your text, because it is the better one.
+
+It is the live mode of [TinyASR](https://github.com/dkaraush/tinyasr) itself, ported to Blood. It works in all 15 languages, on your own
+processor, and the first word is mostly there within a second. It hears every sound once, so a dictation takes less than half the
+work that reading everything again and again took before.
 
 ## Get it
 
@@ -39,7 +48,7 @@ Ghost looks for a new version once a day and when you open its window. It asks b
 
 - **Hold F9**, talk, let go. Or tap it, talk as long as you like, and tap again. **Escape** drops it.
 - Where Ghost can't write, the words are on your clipboard. Without GNOME's helper that is also so for letters such as ß, é or ж. In password fields it does nothing at all.
-- **The bubble shows your words while you talk.** They may still change until you let go.
+- **The bubble shows your words while you talk:** red for just heard, white for read again.
 - "Um", "uh" and stutters are left out.
 - **In the middle of a sentence your words fit in:** with a space, and without a capital or a full stop that doesn't belong there.
   For that Ghost looks at the 24 letters before the cursor and the 8 after it, at the moment it writes, and forgets them. It never

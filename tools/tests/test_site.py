@@ -53,11 +53,11 @@ def test_the_big_numbers_are_the_measured_ones():
     numbers = (ROOT / "docs/numbers.md").read_text()
     for said in (
         "0.3 GB of memory",
-        "47 MB, everything included",
+        "48 MB, everything included",
         "2.9 GB",
         "39 MB",
         "0.0%",
-        "12,000",
+        "13,000",
         "64,900",
     ):
         assert said in numbers, said

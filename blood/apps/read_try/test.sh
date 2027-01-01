@@ -24,6 +24,9 @@ for voice in "" "$cache/silero_vad.onnx"; do # In one go, and read along as in a
   got=$("$work/read_try" "$cache/en-ru-uk.tzf" ${voice:+"$voice"} "$here/feathers.pcm" | cut -f4)
   if [[ $got == "$want" ]]; then echo "ok   $got"; else echo "FAIL $got"; failed=1; fi
 done
+# The live mode hears the same words here, and puts no full stop where the sound ends.
+got=$(STREAM=1 "$work/read_try" "$cache/en-ru-uk.tzf" "$here/feathers.pcm" | cut -f4)
+if [[ ${got%.} == "${want%.}" ]]; then echo "ok   live: $got"; else echo "FAIL live: $got"; failed=1; fi
 got=$("$work/read_try" "$cache/en-ru-uk.tzf:ru" "$here/graffiti.pcm" | cut -f4)
 want="Не оскверняйте это место, нанося или выцарапывая граффити на объекты вокруг."
 if [[ $got == "$want" ]]; then echo "ok   $got"; else echo "FAIL $got"; failed=1; fi

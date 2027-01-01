@@ -126,8 +126,9 @@ def photograph(name):
     return file
 
 
-# Ghost's voice bars, the dot of a message, and its words, as they end up on the screen.
-RED, PALE, INK = (255, 42, 34), (255, 179, 166), (245, 233, 227)
+# Ghost's voice bars, the dot of a message, its words, and those it has only just heard, as they
+# end up on the screen.
+RED, PALE, INK, FRESH = (255, 42, 34), (255, 179, 166), (245, 233, 227), (245, 110, 93)
 
 
 def below_cursor(colour, cursor=None):

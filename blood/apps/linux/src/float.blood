@@ -10,8 +10,8 @@ priv const TOLD: u64 = 3000 * MS
 /// What the bubble is told.
 pub enum News {
     Mood { mood: ghost.Mood }
-    /// Everything that was read so far.
-    Words { words: ghost.Words }
+    /// Everything so far: what was read whole, and the newest words, which only the live mode has heard.
+    Words { whole: ghost.Words, newest: ghost.Words }
     End { outcome: ghost.Outcome }
     /// The key works. In the desktop's words, such as "Press F9". And which version this is, if it is a new one.
     Hello { key: str, new_name: str }
@@ -108,7 +108,7 @@ pub fn say_ready() needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, s
 priv fn opens(s: News) -> bool {
     match s {
         .Mood(mood) => mood != .Resting,
-        .Words(_) => false,
+        .Words { .. } => false,
         .End(_) | .Hello { .. } | .Question => !s.message().is_empty(),
         .Answered => false,
     }
@@ -135,7 +135,7 @@ priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
     o.show()?
     let on = look.Canvas.new()
     let mood = ghost.Mood.Resting
-    let words = ""
+    let (words, newest) = ("", "")
     let until: u64 = 0
     let begin = std.sys.Clock.now()
     let loud: f32 = 0.0
@@ -148,9 +148,13 @@ priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
                 // The next dictation may be somewhere else.
                 .Mood(.Listening) if until > 0 => return .Some(news.clone()),
                 .Mood(next) => mood = next,
-                .Words(all) => if mood != .Resting { words = all.reveal().to_owned() },
+                .Words { whole, newest: fresh } => if mood != .Resting {
+                    words = whole.reveal().to_owned()
+                    newest = fresh.reveal().to_owned()
+                },
                 .End(_) | .Hello { .. } | .Question => if !news.message().is_empty() {
                     words = news.message()
+                    newest = ""
                     until = std.sys.Clock.now() + (if news is .Question { desktop.QUESTION } else { TOLD })
                 },
                 .Answered => until = std.sys.Clock.now(),
@@ -167,7 +171,7 @@ priv fn show(first: News, mut letters: look.Letters, w: Wires) -> Option<News>
         loud += (high - loud) * (if high > loud { 0.5 } else { 0.22 })
         let (shape, colour) = if until > 0 { (look.Shape.Still, look.MESSAGE) } else if mood is .Writing { (look.Shape.Busy, look.WORKING) }
             else { (look.Shape.Voice(loud), look.LISTENING) }
-        on.draw(mut letters, look.Card { shape, colour, words: words.clone(), across: at.across, down: at.down }, ((now - begin) / MS).to_f32() / 1000.0, there)
+        on.draw(mut letters, look.Card { shape, colour, words: words.clone(), newest: newest.clone(), across: at.across, down: at.down }, ((now - begin) / MS).to_f32() / 1000.0, there)
         o.draw(on.pixels)?
         o.sync()?
         std.tasks.sleep(std.time.Duration { ns: FRAME.to_i64() }) catch { std.tasks.Cancelled => return .None }

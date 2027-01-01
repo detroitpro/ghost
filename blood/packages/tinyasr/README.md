@@ -19,6 +19,15 @@ let _ = d.read_ready(m)                       // reads a stretch when there is a
 let text = d.finish(m)                        // only the last stretch is left
 ```
 
+To show words while someone still talks, read the open stretch too, at best in another task:
+
+```blood
+if d.glimpse(false) is .Some(g) {             // when there is something new, every 0.3 s at most
+    d.glimpsed(g.stretch, g.end, m.read(g.sound, mut spent))
+    show(d.so_far())                          // its last words may still change
+}
+```
+
 Both files are in TinyASR's `models` folder. Unpack them with `gunzip`. `apps/read_try/test.sh` shows how, and
 `apps/hear` is a complete program that listens to the microphone.
 
@@ -45,7 +54,9 @@ memory.
 - `read` takes about 20 seconds of sound at most. Use `Dictation` for more.
 - `read_ready` can take a second, so the microphone has to wait or be read elsewhere meanwhile.
 - One language at a time, as in the original. `Model.load` has to be told which.
-- No live words yet, no list of words to favour, and not the "zapformer" models: those are 26 of the 38 files. What works is
+- Words while someone talks come from reading the open stretch again and again. The original does that too, and has a faster
+  stream for the very newest words on top, which isn't here.
+- No list of words to favour, and not the "zapformer" models: those are 26 of the 38 files. What works is
   `ar`, `en-es-it-pt`, `en-fa`, `en-km`, `en-ru-uk`, `fr-de`, `hi-mr-ur`, `id-ms`, `pl-cs-sk`, `tr-az`, `uz` and `zh`. Languages without
   spaces between words, and those with other marks than . ? ! at the end of a sentence, weren't tried.
 - Needs a processor with AVX2, as Blood does by default.

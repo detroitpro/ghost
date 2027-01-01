@@ -16,6 +16,23 @@ priv const TOO_LONG: u64 = 625
 priv const AROUND: u64 = 10
 priv const INSIDE: u64 = 25
 
+/// A glimpse is worth it after 0.3 s more of speech, as in the original, or when someone who spoke has been quiet for 0.16 s.
+priv const MORE: u64 = 10
+priv const QUIET: u64 = 5
+/// A glimpse has all of what was said when it goes on for 0.13 s after the last of it.
+priv const AFTER: u64 = 4
+
+/// The open stretch as it was at one moment, to be read while it still goes on.
+pub struct Glimpse {
+    pub sound: Vec<f32>
+    /// Which stretch this is, and up to which chunk of it the sound goes.
+    pub stretch: u64
+    pub end: u64
+}
+
+/// What was read in a glimpse.
+priv struct Seen { end: u64, words: str }
+
 /// Where the sound stands. The sound itself is kept until its stretch is read.
 pub struct Dictation {
     priv sound: Vec<f32>
@@ -23,8 +40,14 @@ pub struct Dictation {
     /// For each chunk of `sound`: does someone speak?
     priv speech: Vec<bool>
     priv speaking: bool
-    /// What was read so far.
+    /// What was read of the stretches that are over.
     pub text: str
+    /// How many of them there are, and how much sound came in all, in chunks.
+    priv stretch: u64 = 0
+    priv heard: u64 = 0
+    /// Up to where the newest glimpse of the open stretch went, and what was read in the newest that came back.
+    priv looked: u64 = 0
+    priv seen: Option<Seen> = .None
 }
 
 pub fn Dictation.new() -> Dictation {
@@ -38,7 +61,53 @@ pub fn Dictation.add(mut d: Dictation, v: Vad, more: [f32]) {
         let p = v.back(mut d.voice, v.front(d.sound, d.speech.len() * CHUNK))
         d.speaking = p > SPEAKS || (d.speaking && p > STOPS)
         d.speech.push(d.speaking)
+        d.heard += 1
     }
+}
+
+/// How much sound came so far, in chunks of 32 ms.
+pub fn Dictation.heard(d: Dictation) -> u64 { d.heard }
+
+/// Everything that was read so far, the open stretch included. Its words may still change. A full stop at its end says nothing:
+/// the model puts one wherever the sound stops.
+pub fn Dictation.so_far(d: Dictation) -> str {
+    let .Some(s) = d.seen else { return d.text.clone() }
+    let open = if s.words.ends_with(".") && !s.words.ends_with("..") { s.words[0..s.words.len() - 1].clone() } else { s.words.clone() }
+    if d.text.is_empty() { open } else { "${d.text} $open" }
+}
+
+/// The open stretch, if it is worth reading right now. Someone else can do that meanwhile, and `glimpsed` takes the words.
+/// Who is `tired` only wants to know when someone stopped speaking.
+pub fn Dictation.glimpse(mut d: Dictation, tired: bool) -> Option<Glimpse> {
+    let n = d.speech.len()
+    let (all, new, missed, quiet): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for i in 0..n {
+        if d.speech[i] {
+            all += 1
+            if i >= d.looked { new += 1 }
+            if i + AFTER >= d.looked { missed += 1 }
+            quiet = 0
+        } else { quiet += 1 }
+    }
+    let stopped = quiet >= QUIET && missed > 0
+    if all < 2 * QUIET || !(stopped || (!tired && new >= MORE)) { return .None }
+    d.looked = n
+    .Some(Glimpse { sound: without_silence(d.sound[0..n * CHUNK], d.speech), stretch: d.stretch, end: n })
+}
+
+/// Takes what was read in a glimpse. Too late for a stretch that is over.
+pub fn Dictation.glimpsed(mut d: Dictation, stretch: u64, end: u64, words: str) {
+    if stretch == d.stretch { d.seen = .Some(Seen { end, words: words.clone() }) }
+}
+
+/// Whether this glimpse has all that was said, so that waiting for it is better than reading again.
+pub fn Dictation.is_all(d: Dictation, stretch: u64, end: u64) -> bool { stretch == d.stretch && silent(d.speech, end, d.speech.len()) }
+
+/// Whether nobody spoke between a glimpse's `end`, or shortly before it, and `to`.
+priv fn silent(speech: [bool], end: u64, to: u64) -> bool {
+    let from = std.num.min(if end > AFTER { end - AFTER } else { 0 }, to)
+    for i in from..std.num.min(std.num.max(end, to), speech.len()) { if speech[i] { return false } }
+    true
 }
 
 /// Where the current stretch can end, in chunks, or `.None` when it should go on.
@@ -81,10 +150,14 @@ pub fn Dictation.finish(mut d: Dictation, m: Model) -> str needs { std.tasks.Tas
 priv fn Dictation.read_until(mut d: Dictation, m: Model, end: u64) needs { std.tasks.Tasks } {
     let to = std.num.min(end * CHUNK, d.sound.len())
     let known = std.num.min(end, d.speech.len())
-    let kept = without_silence(d.sound[0..to], d.speech[0..known])
-    if kept.len() > 0 {
+    let known_words: Option<str> = .None
+    if d.seen.take() is .Some(s) && silent(d.speech, s.end, known) { known_words = .Some(s.words.clone()) }
+    d.stretch += 1
+    d.looked = 0
+    let kept = if known_words.is_some() { [] } else { without_silence(d.sound[0..to], d.speech[0..known]) }
+    if kept.len() > 0 || known_words.is_some() {
         let spent = Spent {}
-        let words = m.read(kept, mut spent)
+        let words = known_words ?? m.read(kept, mut spent)
         if !words.is_empty() {
             if !d.text.is_empty() { d.text.push(" ") }
             d.text.push(words)

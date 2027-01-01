@@ -84,7 +84,8 @@ priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, tongue: str, v: tiny
         let key = fork { watch_key(o.app, o.key, o.guide, w)? }
         let escape = fork { watch_escape(o.app, o.hello, o.guide, lines, w) }
         let ear = fork { listen_to(o.microphone, w) }
-        let reader = fork { read(m, v, w) }
+        let reader = fork { read(m, v, tongue, w) }
+        let glancer = fork { glance(m, w) }
         let quiet = fork { keep_quiet(w) }
         let paper = fork { keep_clipboard(w) }
         let float = fork { float(w) }
@@ -104,6 +105,7 @@ priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, tongue: str, v: tiny
         std.tasks.Task.cancel(move new)
         std.tasks.Task.join_ok(move ear)
         std.tasks.Task.join_ok(move reader)
+        std.tasks.Task.join_ok(move glancer)
         std.tasks.Task.join_ok(move quiet)
         std.tasks.Task.join_ok(move float)
         std.tasks.Task.join_ok(move past)

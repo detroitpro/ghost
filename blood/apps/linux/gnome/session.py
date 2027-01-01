@@ -165,9 +165,10 @@ check("and can be pasted again", until(lambda: held()["chat"] == pasted * 2, 3),
 focus("text")
 press("dictate", True)
 until(lambda: said()[-1] == "Listening", 3)
-subprocess.run(PLAY, check=True)
-# After a pause what was said so far is read, and shown while Ghost still listens.
-check("the bubble shows the words so far", until(lambda: below_cursor(INK) > 300, 6))
+speaker = subprocess.Popen(PLAY)
+shown = until(lambda: below_cursor(INK) > 300, 6)
+check("the bubble shows the words while one still talks", shown and speaker.poll() is None)
+speaker.wait()
 press("cancel", True)
 press("dictate", False)
 until(ended, 3)

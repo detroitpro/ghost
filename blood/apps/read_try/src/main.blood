@@ -15,14 +15,21 @@ priv fn floats(b: [u8], short: bool) -> Vec<f32> {
     out
 }
 
-/// Hands over the sound 20 ms at a time, and reads whenever a stretch is ready.
-priv fn along(m: tinyasr.Model, v: tinyasr.Vad, x: [f32]) -> (str, u64) needs { std.sys.Clock, std.tasks.Tasks } {
+/// Hands over the sound 20 ms at a time, and reads whenever a stretch is ready. With GLIMPSES=1 it also looks at the open one,
+/// as Ghost does to show words while someone talks.
+priv fn along(m: tinyasr.Model, v: tinyasr.Vad, x: [f32]) -> (str, u64) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } {
+    let glimpses = std.sys.Env.var("GLIMPSES").is_some()
     let d = tinyasr.Dictation.new()
     let i: u64 = 0
     while i < x.len() {
         let to = std.num.min(i + 320, x.len())
         d.add(v, x[i..to])
         let _ = d.read_ready(m)
+        if glimpses && d.glimpse(false) is .Some(g) {
+            let spent = tinyasr.Spent {}
+            d.glimpsed(g.stretch, g.end, m.read(g.sound, mut spent))
+            std.sys.Stdio.eprintln("  ${to / 16} ms: ${d.so_far()}")
+        }
         i = to
     }
     let t = std.sys.Clock.now()

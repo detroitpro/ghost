@@ -22,13 +22,13 @@ i5-11600K from 2021, without using a graphics card.
 | | Blood version | Rust version |
 |---|---|---|
 | Asking for the microphone to the first sound | 0.05 to 0.09 s | 0.20 s for half of them, counted from the key press |
-| Letting go of the key to the words in the field | 0.75 s for half of them, 1.08 s at worst, on a very busy computer | 0.46 s for half of them, 1.2 s for nine in ten, in 251 real dictations |
-| Processor time for a dictation of 4.3 s | 0.57 s | not measured |
+| Letting go of the key to the words in the field | 0.09 s for half of them after a short pause, 0.20 s right at the last word, 0.26 s at worst. The same sentence of 4 s each time | 0.46 s for half of them, 1.2 s for nine in ten, in 251 real dictations |
+| Processor time for a dictation of 4.3 s | 2.1 s: it reads along to show the words | not measured |
 | Reading 10 s of speech | about 0.8 s on one busy core | not measured |
 | Finding the text field with the keyboard | about 0.01 s | not measured |
 | Programs that run | 1 | 2 |
 | Memory for the window with the settings | 13 to 15 MB, only while it is open | 0.33 GB for the desktop app, which always ran |
-| Lines of code, tests included | 11,800 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
+| Lines of code, tests included | 12,000 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
 
 ## How many words are wrong
 
@@ -53,8 +53,8 @@ The other languages, in a small test: 12 recordings from the news each, 200 to 3
 
 ## Don't say yet
 
-- **That it is faster than the Rust version.** The last word on that needs a quiet computer. So far the Rust version was quicker to
-  the text, in real use, and the Blood version was measured with 26 programs competing for 12 threads.
+- **How many times faster than the Rust version it is.** Its 0.46 s are from 251 real dictations of any length, and the numbers here
+  are from one sentence, over and over.
 - **That it is as accurate as Parakeet.** It isn't: about 8 words in 100 are wrong against 6. The Rust version uses the full-size
   Parakeet, which wasn't tested on these recordings.
 - **Anything about other apps.** Nobody measured it.

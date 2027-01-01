@@ -119,6 +119,11 @@ pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
             .None => field(what, "", .None, false),
         }
     }
+    fn filling(of: ghost.Field) -> Option<ghost.Filling> {
+        // Written as in `field` below: the name on the bus, then the path.
+        let at = of.place.find("/") catch { std.NotFound { .. } => return .None }
+        filling(Node { bus: of.place[0..at].clone(), path: of.place[at..of.place.len()].clone() })
+    }
     fn write(words: ghost.Words) -> bool {
         lines.with_mutex { mut l =>
             let .Some(a) = l.aim.take() else { return false }

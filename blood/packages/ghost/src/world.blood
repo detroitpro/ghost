@@ -62,11 +62,17 @@ pub fn Field.still(meant: Field, now: Field) -> bool {
         && (meant.app.is_empty() || meant.app == now.app)
 }
 
+/// How many letters a text field holds, and before which one its cursor is. Never what they say.
+@derive(Copy, Eq, Show)
+pub struct Filling { pub letters: i32, pub cursor: i32 }
+
 /// The desktop only does what it is told. When to write, and when not to, is decided in `deliver`.
 pub service Desk {
     /// A dictation begins here. `write` goes to this field or nowhere.
     fn aim() -> Field;
     fn field() -> Field;
+    /// How full this field is right now. `.None` when it doesn't say, as in most web pages.
+    fn filling(of: Field) -> Option<Filling>;
     /// Writes everything at the cursor at once. False when that can't be done here. Then nothing was written.
     fn write(words: Words) -> bool;
     /// Opens a keyboard of our own. The first time the desktop asks the user, so a lot can change meanwhile.

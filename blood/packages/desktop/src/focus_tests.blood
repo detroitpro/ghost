@@ -19,6 +19,7 @@ priv fn answer(things: Vec<Thing>, question: str, path: str) -> Option<dbus.Valu
     match question {
         "GetState" => .Some(.Array(dbus.List { of: "u", items: [.U32((t.state & 0xffffffff).to_u32()), .U32((t.state >> 32).to_u32())] })),
         "GetRole" => .Some(.U32(t.role)),
+        "CharacterCount" | "CaretOffset" => if t.text { .Some(.I32(7)) } else { .None },
         _ => .Some(.Array(dbus.List { of: "s", items: if t.text { [dbus.text("org.a11y.atspi.EditableText")] } else { [] } })),
     }
 }
@@ -39,6 +40,18 @@ test "finds the text field that has the keyboard" {
 test "a password field is one, whatever else it says" {
     let field = Thing { path: "field", under: "page", state: SHOWING | FOCUSED | EDITABLE, role: PASSWORD_TEXT, text: true }
     provide { Drawn(editor(field)) } { assert focus(root()) == .Password }
+}
+
+test "a field says how full it is, unless it is made of parts" {
+    let field = Thing { path: "field", under: "page", text: true }
+    let node = Node { bus: "field", path: "field" }
+    provide { Drawn(editor(field)) } {
+        assert filling(node) == .Some(ghost.Filling { letters: 7, cursor: 7 })
+        assert filling(Node { bus: "page", path: "page" }).is_none() && filling(Node { bus: "gone", path: "gone" }).is_none()
+    }
+    let parts = editor(field)
+    parts.push(Thing { path: "paragraph", under: "field", text: true })
+    provide { Drawn(parts) } { assert filling(node).is_none() }
 }
 
 test "when in doubt, it says so" {

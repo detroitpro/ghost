@@ -114,6 +114,15 @@ priv fn kind(node: Node, state: u64) -> Focus needs { Objects } {
     .Unknown
 }
 
+/// How much is in a text field, and where its cursor is. An editor made of parts, as in many web pages, counts each paragraph
+/// as one letter, so it doesn't count.
+pub fn filling(node: Node) -> Option<ghost.Filling> needs { Objects } {
+    if !children([node.clone()], 1)[0].is_empty() { return .None }
+    let .Some(.I32(letters)) = Objects.ask("CharacterCount", [node.clone()])[0] else { return .None }
+    let .Some(.I32(cursor)) = Objects.ask("CaretOffset", [node.clone()])[0] else { return .None }
+    .Some(ghost.Filling { letters, cursor })
+}
+
 /// The line to the accessibility bus. It is opened when first needed, and again after it broke.
 pub linear struct Screen { priv bus: Option<dbus.Bus> }
 
@@ -142,8 +151,11 @@ pub layer Objects.Live(screen: std.sync.Shared<std.sync.Mutex<Screen>>): Objects
 priv fn Screen.ask(mut s: Screen, question: str, of: [Node]) -> Vec<Option<dbus.Value>>
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let answers: Vec<Option<dbus.Value>> = Vec.filled(of.len(), .None)
-    let calls = [dbus.Call { to: n.bus.clone(), path: n.path.clone(), interface: "org.a11y.atspi.Accessible",
-        member: question.clone() } for n in of]
+    // What a text holds is a property. The rest are methods.
+    let calls = if question == "CharacterCount" || question == "CaretOffset" {
+        [dbus.Call { to: n.bus.clone(), path: n.path.clone(), interface: "org.freedesktop.DBus.Properties", member: "Get",
+            body: [dbus.text("org.a11y.atspi.Text"), dbus.text(question)] } for n in of]
+    } else { [dbus.Call { to: n.bus.clone(), path: n.path.clone(), interface: "org.a11y.atspi.Accessible", member: question.clone() } for n in of] }
     let bus = match std.mem.replace(mut s.bus, .None) {
         .Some(b) => move b,
         .None => accessibility() catch {
@@ -154,7 +166,7 @@ priv fn Screen.ask(mut s: Screen, question: str, of: [Node]) -> Vec<Option<dbus.
         .Ok(all) => {
             hang_up(std.mem.replace(mut s.bus, .Some(move bus)))
             for i in 0..of.len() {
-                if all[i] is .Some(body) && body.len() == 1 { answers[i] = .Some(body[0].clone()) }
+                if all[i] is .Some(body) && body.len() == 1 { answers[i] = .Some(body[0].plain().to_owned()) }
             }
         },
         .Err(_) => { let _ = dbus.Bus.close(move bus) },

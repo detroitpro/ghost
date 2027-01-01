@@ -15,6 +15,10 @@ priv struct Script {
     typing_ms: u64 = 20
     /// The helper doesn't notice that a field is for passwords. The accessibility bus does.
     blind: bool = false
+    /// The program takes the words, and they are gone.
+    swallows: bool = false
+    /// The field doesn't say how full it is.
+    shy: bool = false
     /// Typing stops in the middle.
     stumbles: bool = false
     broken: Vec<Trouble> = []
@@ -136,13 +140,19 @@ priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, R
         let now = std.sys.Clock.now()
         seen.with_mutex { s => keyboard_at(s.script, now) }
     }
+    fn filling(_of: Field) -> Option<Filling> {
+        seen.with_mutex { s =>
+            let letters = s.written.fold(0i32, { n, w => n + w.len().to_i32() })
+            if s.script.shy { .None } else { .Some(Filling { letters, cursor: letters }) }
+        }
+    }
     fn write(words: Words) -> bool {
         let now = std.sys.Clock.now()
         seen.with_mutex { mut s =>
             let field = keyboard_at(s.script, now)
             let can = s.script.helper && (s.script.blind || !field.secret) && s.aimed.still(field)
             assert !can || !field.secret
-            if can { s.written.push(words.reveal().to_owned()) }
+            if can && !s.script.swallows { s.written.push(words.reveal().to_owned()) }
             can
         }
     }
@@ -161,7 +171,7 @@ priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, R
             let field = keyboard_at(s.script, now)
             // The heart of it all: no letter ever goes anywhere else.
             assert s.keys && !field.secret && s.aimed.still(field)
-            if !s.script.stumbles { s.written.push(words.reveal().to_owned()) }
+            if !s.script.stumbles && !s.script.swallows { s.written.push(words.reveal().to_owned()) }
             (s.script.stumbles, s.script.typing_ms)
         }
         pass(long)
@@ -253,6 +263,19 @@ test "in another window the words go to the clipboard" {
         let (outcome, seen) = play()
         assert outcome == .Copied(.Moved)
         assert seen.copied == ["hello there"]
+    }
+}
+
+test "words that a program loses are on the clipboard, if the field gives it away" {
+    for helper in [true, false] {
+        provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], swallows: true, helper }) } {
+            let (outcome, seen) = play()
+            assert outcome == .Copied(.Lost) && seen.copied == ["hello there"] && seen.written.is_empty()
+        }
+        provide { std.sys.Clock.Test, World(Script { presses: [(0, true), (900, false)], swallows: true, shy: true, helper }) } {
+            let (outcome, seen) = play()
+            assert outcome == .Written(11) && seen.copied.is_empty()
+        }
     }
 }
 
@@ -356,10 +379,11 @@ test "whatever happens, Ghost keeps its promises" (seed: u64, mut t: std.Tape) {
     }
     let silent = t.pick(5) == 0
     let stumbles = t.pick(5) == 0
-    let works = broken.is_empty() && !silent && !stumbles
+    let swallows = t.pick(5) == 0
+    let works = broken.is_empty() && !silent && !stumbles && !swallows
     let script = Script { presses: move presses, escapes: move escapes, fields: move fields, broken: move broken,
         says: if silent { " " } else { "hello there" }, slow_ms: t.pick(3) * 700,
-        helper: t.pick(2) == 0, question_ms: t.pick(2) * 3000, typing_ms: t.pick(2) * 1000, blind: t.pick(2) == 0, stumbles }
+        helper: t.pick(2) == 0, question_ms: t.pick(2) * 3000, typing_ms: t.pick(2) * 1000, blind: t.pick(2) == 0, stumbles, swallows }
     provide { std.sys.Clock.Test, World(move script) } {
         let before: u64 = 0
         loop {

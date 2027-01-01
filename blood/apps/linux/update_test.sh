@@ -8,16 +8,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 export here
 export models=${models:-${XDG_CACHE_HOME:-$HOME/.cache}/ghost/blood}
-from=https://github.com/detroitpro/ghost/releases/download
-
-sign() { # FILE VERSION [WHAT IT SAYS IT IS]
-  minisign -S -s "$WORK/key" -m "$1" -x "$1.minisig" \
-    -t "$(printf 'timestamp:1798761600\tfile:%s\tversion:%s' "${3:-$(basename "$1")}" "$2")" >/dev/null
-}
-list() { # VERSION KIND FILE: what GitHub says is the newest
-  printf '{"version":"%s","notes":"","pub_date":"2027-01-01T00:00:00Z","platforms":{"linux-x86_64-%s":{"signature":"%s","url":"%s"}}}' \
-    "$1" "$2" "$(base64 -w0 "$3.minisig")" "$from/v$1/$(basename "$3")" >"$(dirname "$3")/latest.json"
-}
+# shellcheck source=made_up_github.sh
+. "$here/made_up_github.sh"
 
 package() { # On a clean Debian, as someone who may become root when the desktop's rule says so.
   mkdir "$WORK/github" && cp "$WORK"/new/*.deb "$WORK/github/"
@@ -118,13 +110,10 @@ if [[ -z ${GHOST:-} ]]; then
   GHOST=$WORK/ghost
   (cd "$here/../.." && blood build --release linux.main -o "$GHOST")
 fi
-# Since version 2 minisign makes another kind of key, unless it is told to make the kind Ghost has.
-kind=()
-[[ $(minisign -v) != "minisign 2"* ]] || kind=(-E)
-minisign -G "${kind[@]}" -W -f -p "$WORK/release.pub" -s "$WORK/key" >/dev/null
-export GHOST KEY=$WORK/release.pub
-"$here/package.sh" 2026.12.20 "$WORK/old" >/dev/null &
-"$here/package.sh" 2027.1.0 "$WORK/new" >/dev/null
+make_key "$WORK"
+export GHOST
+pack 2026.12.20 "$WORK/old" &
+pack 2027.1.0 "$WORK/new"
 wait $!
 package &
 package=$!

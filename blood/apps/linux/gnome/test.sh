@@ -4,9 +4,10 @@
 # apps/read_try/test.sh downloads. A stand-in answers for the desktop's portal. With `real` it is GNOME's own, and
 # Ghost starts by way of ../try.sh.
 # With `measure` it prints the numbers for docs/numbers.md. With `window` it uses Ghost's own window, and with
-# `guide` it goes through the guide for the first time, with GNOME's own portal and the package as people get it.
+# `guide` it goes through the guide for the first time, with GNOME's own portal and the package as people get it. With `update`
+# Ghost's window gets a new version, from a made-up GitHub and with a key made for this test, which needs minisign.
 # With GHOST=FILE it tests that program and builds none.
-# Usage: blood/apps/linux/gnome/test.sh [real|measure|window|guide] [KEEP_DIR]
+# Usage: blood/apps/linux/gnome/test.sh [real|measure|window|guide|update] [KEEP_DIR]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
@@ -14,7 +15,7 @@ models=${XDG_CACHE_HOME:-$HOME/.cache}/ghost/blood
 script=session.py portal='python3 "$here/portal.py" &'
 if [[ ${1:-} == real ]]; then script=real_portal.py portal=''; shift; fi
 if [[ ${1:-} == guide ]]; then portal=''; fi
-if [[ ${1:-} == measure || ${1:-} == window || ${1:-} == guide ]]; then script=$1.py; shift; fi
+if [[ ${1:-} == measure || ${1:-} == window || ${1:-} == guide || ${1:-} == update ]]; then script=$1.py; shift; fi
 work=${1:-$(mktemp -d)}
 # On a real computer both folders are there before Ghost is.
 mkdir -p "$work"/home/.local/share/{gnome-shell/extensions,applications} && work=$(cd "$work" && pwd)
@@ -27,6 +28,20 @@ if [[ $script == guide.py ]]; then
   GHOST="$work/ghost" "$here/../package.sh" 0.0.1 "$work/package" >/dev/null
   dpkg-deb -x "$work"/package/*.deb "$work/app" && rm -r "$work/package"
   export APPDIR="$work/app" APPIMAGE="$work/app/usr/bin/blood-ghost"
+fi
+if [[ $script == update.py ]]; then
+  # shellcheck source=../made_up_github.sh
+  . "$here/../made_up_github.sh"
+  export GHOST="$work/ghost"
+  make_key "$work"
+  pack 2026.12.20 "$work/old" && pack 2027.1.0 "$work/new"
+  mkdir -p "$work/bin" && cp "$here/../fake_curl.sh" "$work/bin/curl" && export PATH="$work/bin:$PATH"
+  export GITHUB="$work/github" APPIMAGE="$work/Ghost.AppImage"
+  cp "$work"/old/*.AppImage "$APPIMAGE"
+  mkdir "$GITHUB" && cp "$work"/new/*.AppImage "$GITHUB/"
+  new=$(echo "$GITHUB"/*.AppImage)
+  sign "$new" 2027.1.0
+  list 2027.1.0 appimage "$new"
 fi
 if [[ $script == window.py || $script == guide.py ]]; then
   # GitHub is made up, but what comes from it is the real German.

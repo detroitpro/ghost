@@ -69,7 +69,10 @@ pub enum Wish {
     Copy { words: str }
     Paste
     Bury
+    /// Is there a newer Ghost? `now` takes the answer.
     Look
+    /// Get it, and put it in place of this one.
+    Take
     ChangeKey
     Login { on: bool }
     /// Start Ghost with this key. `answered` says when the desktop has asked for it.
@@ -135,6 +138,11 @@ pub struct Panel {
     /// The key to hold, such as "F9". Empty when nobody knows.
     pub key: str = ""
     pub version: str = ""
+    /// What is known about a newer one, and whether the desktop wants a password for it.
+    pub fresh: Fresh = .Unknown
+    pub asks_password: bool = true
+    /// GNOME still runs an older helper, or none, until the next login.
+    pub login_again: bool = false
     pub login: bool = false
     pub tongues: Vec<Tongue> = []
     /// The language that is on its way, and how much of it is here.
@@ -253,11 +261,13 @@ fn Panel.places(p: Panel) -> Vec<Place> {
                 y += p.past[i].height()
             }
         },
-        _ => for i in 0..3u64 { all.push(place([Spot.Quiet, .Login, .Updates][i], LEFT - 10.0, 90.0 + 72.0 * i.to_f32(), RIGHT - LEFT + 20.0, 72.0)) },
+        // One that was built from the source doesn't update itself.
+        _ => for i in 0..if p.version.is_empty() { 3u64 } else { 4 } {
+            all.push(place([Spot.Quiet, .Login, .Updates, .Look][i], LEFT - 10.0, 90.0 + 72.0 * i.to_f32(), RIGHT - LEFT + 20.0, 72.0))
+        },
     }
     for i in fixed..all.len() { all[i].rolls = true }
     match p.page {
-        .Words | .Tongues => {},
         .History => {
             all.push(place(.Field(SEARCH), LEFT, 88.0, RIGHT - LEFT, 36.0))
             all.push(place(.Keep(0), 272.0, 452.0, 78.0, 28.0))
@@ -266,7 +276,7 @@ fn Panel.places(p: Panel) -> Vec<Place> {
             all.push(place(.Keep(FOREVER), 500.0, 452.0, 66.0, 28.0))
             if !p.past.is_empty() { all.push(place(.Bury, 596.0, 452.0, 134.0, 28.0)) }
         },
-        _ => if !p.version.is_empty() { all.push(place(.Look, 640.0, 452.0, 90.0, 28.0)) },
+        _ => {},
     }
     all.push(place(.Close, 716.0, 10.0, 32.0, 32.0))
     all
@@ -557,7 +567,7 @@ priv fn Panel.use(mut p: Panel, spot: Spot) -> Option<Wish> {
             p.taste.updates = !p.taste.updates
             return .Some(.Save)
         },
-        .Look => return .Some(.Look),
+        .Look => return p.refresh(),
     }
     .None
 }

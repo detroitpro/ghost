@@ -96,7 +96,7 @@ fn Panel.onward(p: Panel) -> str {
 fn Panel.is_ready(p: Panel) -> bool { (!p.waiting || p.late) && p.fetching.is_empty() && (!(p.page is .Talk) || p.has_heard()) }
 
 /// Whether something moves on this page.
-pub fn Panel.moves(p: Panel) -> bool { p.page is .Alive | .Talk | .Home }
+pub fn Panel.moves(p: Panel) -> bool { p.page is .Alive | .Talk | .Home || (p.page is .Switches && p.is_busy()) }
 
 fn Panel.guide_places(p: Panel) -> Vec<Place> {
     let all: Vec<Place> = []

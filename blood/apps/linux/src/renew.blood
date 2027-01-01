@@ -76,26 +76,34 @@ priv fn fetch(url: str, to: str, seconds: u64) needs { std.sys.Process } fails {
     fail Stuck { why: "getting it needs curl or wget, and neither is there" }
 }
 
-/// A folder for what we fetch, which only this user can look into.
-priv fn workshop() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stuck } {
+/// Who looks for a new version: the Ghost that listens, or its window. Both may at once, so each has a folder of its own.
+@derive(Copy, Eq, Show)
+pub enum Seeker { Ghost, Window }
+
+/// The folder for what we fetch.
+pub fn workshop(who: Seeker) -> str needs { std.sys.Env } {
     let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".cache")
-    let place = std.path.join(cache, "ghost/update")
-    std.sys.Fs.make_dir_all(std.path.join(cache, "ghost")) catch { e => fail stuck(e) }
+    std.path.join(cache, if who is .Window { "ghost/update-window" } else { "ghost/update" })
+}
+
+/// Makes it, so that only this user can look into it.
+priv fn furnish(place: str) needs { std.sys.Fs, std.sys.Stdio } fails { Stuck } {
+    std.sys.Fs.make_dir_all(std.path.parent(place) ?? "/") catch { e => fail stuck(e) }
     clear(place)
     std.sys.Fs.create_dir_mode(place, 0o700) catch { e => fail stuck(e) }
-    place
 }
 
 /// Removes a file or a folder, if it is there.
-priv fn clear(place: str) needs { std.sys.Fs, std.sys.Stdio } {
+pub fn clear(place: str) needs { std.sys.Fs, std.sys.Stdio } {
     std.sys.Fs.remove_tree(place) catch { std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("can't remove $path: $kind") }
 }
 
 priv fn kind(s: Seat) -> str { if s is .Package { "linux-x86_64-deb" } else { "linux-x86_64-appimage" } }
 
 /// What is newer than this Ghost, if anything is.
-pub fn look(s: Seat, mine: update.Version) -> Option<update.Offer> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
-    let place = workshop()?
+pub fn look(s: Seat, mine: update.Version, who: Seeker) -> Option<update.Offer> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
+    let place = workshop(who)
+    furnish(place)?
     defer clear(place)
     let list = std.path.join(place, "latest.json")
     fetch(LIST, list, 30)?
@@ -127,26 +135,30 @@ priv fn check(s: Seat, file: str, signature: str, want: Option<update.Version>, 
     }
 }
 
-/// Gets the new version and puts it in place of this one. The one that runs goes on until it is started again.
-pub fn take(s: Seat, offer: update.Offer, mine: update.Version) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
+/// Gets the new version and puts it in place of this one. The one that runs goes on until it is started again. `here` is told
+/// when it has arrived: for a package the desktop asks for the password next.
+pub fn take(s: Seat, offer: update.Offer, mine: update.Version, who: Seeker, here: () -> ()) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stuck } {
     if s is .AppImage(path) {
         // Next to the old one, so that one move swaps them. Nobody ever sees half a file.
         let new = "$path.new"
         defer clear(new)
         fetch(offer.url, new, 1800)?
         check(s, new, offer.signature, .Some(offer.version), mine)?
+        here()
         run_or_fail("chmod", ["755", new.clone()])?
         // One that doesn't run here, on an old system for example, must not take the place of one that does.
         run_or_fail(new, ["version"])?
         std.sys.Fs.rename(new, path) catch { e => fail stuck(e) }
         return
     }
-    let place = workshop()?
+    let place = workshop(who)
+    furnish(place)?
     defer clear(place)
     let (file, signature) = (std.path.join(place, "$NAME.deb"), std.path.join(place, "$NAME.deb.minisig"))
     fetch(offer.url, file, 1800)?
     check(s, file, offer.signature, .Some(offer.version), mine)?
     std.sys.write_text(signature, offer.signature) catch { e => fail stuck(e) }
+    here()
     // The desktop asks for the password. As root it is Ghost again, which believes nobody and checks for itself.
     run_or_fail("pkexec", [PROGRAM, "install", file.clone(), signature.clone()])?
 }
@@ -240,18 +252,22 @@ priv enum Heard {
 }
 
 /// The next thing that is said about notification `id`, or to Ghost itself.
-priv fn hear(mut b: dbus.Bus, id: u32, timeout_ns: u64) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+priv fn hear(mut b: dbus.Bus, id: u32, timeout_ns: u64, mine: str) -> Heard needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
     let until = std.sys.Clock.now() + timeout_ns
     loop {
         let left = until - std.num.min(until, std.sys.Clock.now())
         let .Some(m) = b.next(left)? else { return .Nothing }
         if m.kind == .Call {
+            if m.path == OURS && m.member == "Version" {
+                b.answer(m, [dbus.text(mine)])?
+                continue
+            }
             let known: Heard = match m.member { "Renewed" => .Renewed, "AskToType" => .AskToType, "Leave" => .Leave, _ => .Nothing }
             if m.path == OURS && known != .Nothing {
                 b.answer(m, [])?
                 return known
             }
-            b.refuse(m, "org.freedesktop.DBus.Error.UnknownMethod", "Ghost only knows Renewed, AskToType and Leave")?
+            b.refuse(m, "org.freedesktop.DBus.Error.UnknownMethod", "Ghost only knows Version, Renewed, AskToType and Leave")?
         }
         if m.kind != .Signal || m.interface != NOTES || m.body.len() != 2 || m.body[0] != .U32(id) { continue }
         if m.member == "NotificationClosed" { return .Closed }
@@ -264,6 +280,16 @@ priv fn ear_of(app: str) -> str { "app.heyghost.Ghost.${app.replace("-", "_").re
 
 /// Has the Ghost that runs start again, between two dictations. False when none runs.
 pub fn tell(app: str) -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } { say(app, "Renewed") }
+
+/// Which version the Ghost is that listens. Empty while none does.
+pub fn version_of(app: str) -> str needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let said = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        b.call_within(dbus.Call { to: ear_of(app), path: OURS, interface: "app.heyghost.Ghost", member: "Version" }, 250 * MS)?
+    }
+    if said is .Ok(answer) && answer.len() == 1 && answer[0] is .Str(v) { v.clone() } else { "" }
+}
 
 /// Has it ask the desktop if it may type.
 pub fn let_ask(app: str) -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } { say(app, "AskToType") }
@@ -291,6 +317,7 @@ priv fn say(app: str, what: str) -> bool needs { std.sys.Env, std.sys.Unix, std.
 pub fn stay_new(app: str, s: Seat, tongue: str, w: Wires)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     let mine = version(s)
+    let name = if mine is .Some(v) { v.name() } else { "" }
     let renewed = try {
         let b = dbus.Bus.session()?
         defer dbus.Bus.close(move b)
@@ -305,7 +332,7 @@ pub fn stay_new(app: str, s: Seat, tongue: str, w: Wires)
         // Not in the way of everything else that starts now.
         let wait: i64 = 20
         loop {
-            match hear(mut b, 0, wait.to_u64() * 1_000_000_000)? {
+            match hear(mut b, 0, wait.to_u64() * 1_000_000_000, name)? {
                 .Renewed => break,
                 // There is no dictation without a key, so nothing gets lost.
                 .Leave => std.sys.Process.exit(0),
@@ -325,7 +352,7 @@ pub fn stay_new(app: str, s: Seat, tongue: str, w: Wires)
 /// Looks once, and if there is something new, asks. True when it is in place.
 priv fn offer_new(mut b: dbus.Bus, s: Seat, mine: update.Version) -> bool
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { dbus.Error } {
-    let found = look(s, mine) catch { Stuck { why } => {
+    let found = look(s, mine, .Ghost) catch { Stuck { why } => {
         std.sys.Stdio.eprintln("can't look for a new version: $why")
         look_again_in(60 * MINUTE)
         return false
@@ -339,9 +366,10 @@ priv fn offer_new(mut b: dbus.Bus, s: Seat, mine: update.Version) -> bool
     // If nobody answers, not even to say no, it isn't forgotten either.
     look_again_in(DAY)
     // GNOME hides the buttons until the mouse is there. `default` is a click on the notification itself.
-    let id = notify(mut b, "Ghost $name is here", "Click to update. It takes a few seconds, and you keep everything.",
+    let how = if s is .Package { "Click to install it. Your computer will ask for your password." } else { "Click to install it. It takes a few seconds." }
+    let id = notify(mut b, "Ghost $name is here", "$how You keep everything, and Ghost starts again by itself.",
         [("default", "Update"), ("update", "Update"), ("later", "Later")])?
-    match hear(mut b, id, DAY.to_u64() * 1_000_000_000)? {
+    match hear(mut b, id, DAY.to_u64() * 1_000_000_000, mine.name())? {
         .Pressed(button) if button != "later" => {},
         .Renewed => return true,
         .AskToType | .Leave => return false,
@@ -351,7 +379,7 @@ priv fn offer_new(mut b: dbus.Bus, s: Seat, mine: update.Version) -> bool
         },
         .Nothing => return false,
     }
-    let taken = try take(s, offer, mine)
+    let taken = try take(s, offer, mine, .Ghost, { => })
     let .Err(Stuck { why }) = taken else { return true }
     if why.is_empty() { return false }
     std.sys.Stdio.eprintln("no update: $why")
@@ -368,14 +396,14 @@ pub fn update_now(app: str) -> u8
     if s is .Loose { 1 } else { 0 }
 }
 
-/// The same for someone who asked for it, in a terminal or in the window, so nobody has to ask them. Gives what to tell.
-pub fn renew_now(app: str, s: Seat) -> str
+/// The same for someone who asked for it, so nobody has to ask them. Gives what to tell.
+priv fn renew_now(app: str, s: Seat) -> str
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Stuck } {
     let .Some(mine) = version(s) else { return "This Ghost was built from the source, so it doesn't update itself." }
-    let .Some(offer) = look(s, mine)? else { return "You have the newest Ghost, ${mine.name()}." }
+    let .Some(offer) = look(s, mine, .Ghost)? else { return "You have the newest Ghost, ${mine.name()}." }
     std.sys.Stdio.eprintln("Getting Ghost ${offer.version.name()} ...")
-    take(s, offer, mine)?
+    take(s, offer, mine, .Ghost, { => })?
     // It doesn't have to be running.
-    let more = if !tell(app) { " It starts the next time you start Ghost." } else { "" }
+    let more = if tell(app) { " Ghost starts again by itself." } else { " It starts the next time you start Ghost." }
     "Ghost ${offer.version.name()} is in place.$more"
 }

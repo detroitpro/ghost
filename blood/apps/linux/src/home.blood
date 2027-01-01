@@ -87,6 +87,21 @@ pub fn helper_waits() -> Option<bool> needs { std.sys.Env, std.sys.Fs, std.sys.P
     .Some(enabled_helpers().contains("'$HELPER'"))
 }
 
+/// Whether GNOME needs a new login before its helper works, or works as the new version does.
+pub fn needs_login() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    helper_waits() == .Some(true) || (on_gnome() && desktop.helper_is_old())
+}
+
+/// Which version this is, if another one ran here the last time. Empty otherwise.
+pub fn just_renewed(s: Seat) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(v) = version(s) else { return "" }
+    let before: Option<str> = try std.sys.Fs.read_text(mark("version"))
+    // Versions before this one wrote nothing down.
+    let other = if before is .Some(old) { old.trim() != v.name() } else { is_known() }
+    put(mark("version"), "${v.name()}\n") catch { e => std.sys.Stdio.eprintln("can't write ${e.path}: ${e.kind}") }
+    if other { v.name() } else { "" }
+}
+
 /// The list of GNOME's extensions that are switched on, as `gsettings` writes it: `['a', 'b']`, or `@as []`.
 priv fn enabled_helpers() -> str needs { std.sys.Process } {
     let c = std.sys.command("gsettings")

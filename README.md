@@ -33,7 +33,7 @@ also offers its helper, with which it writes faster and in more programs, from y
   <img src="docs/screenshots/guide.png" width="560" alt="The first page of Ghost's guide: It's alive">
 </p>
 
-Ghost looks for a new version once a day and asks before it takes one.
+Ghost looks for a new version once a day and when you open its window. It asks before it takes one, and then starts again by itself.
 
 ## Use it
 

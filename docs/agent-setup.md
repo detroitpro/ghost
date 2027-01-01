@@ -15,7 +15,7 @@ person's own user.
 
 - Hold a key, talk, and the words are at the cursor. The speech model runs on this computer, and nothing that is said leaves it.
 - What was said in the last 7 days is kept as text on this computer. That can be turned off.
-- Once a day Ghost asks GitHub whether there is a new version. That can be turned off too.
+- Once a day, and when its window opens, Ghost asks GitHub whether there is a new version. That can be turned off too.
 - The download is about 40 MB. The `.deb` needs their password once, typed by them.
 
 ## 2. Look at the computer

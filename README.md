@@ -10,7 +10,7 @@ Free, open source, and written in <a href="https://github.com/anomalyco/blood">B
 | | |
 |---|---|
 | **0.3 GB** of memory | with the speech model loaded. The version before this one, in Rust, took 2.9 GB |
-| **48 MB** on the disk | speech model and all |
+| **47 MB** on the disk | speech model and all |
 | **0%** of the processor | while you don't talk. The microphone is closed until you press the key |
 | **Nothing** you say leaves the computer | the speech model runs on it. No account, no telemetry |
 

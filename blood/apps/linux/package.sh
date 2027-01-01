@@ -40,7 +40,8 @@ mkdir -p "$work"/usr/share/applications "$work/etc/xdg/autostart"
 entry Ghost "$name window" 'Categories=Utility;' >"$work/usr/share/applications/$name.desktop"
 # The desktop lets Ghost have Escape under a name of its own, and a name counts only with a file like this.
 entry 'Ghost: stop dictating' $name 'NoDisplay=true' >"$work/usr/share/applications/$name.Cancel.desktop"
-entry Ghost $name 'NoDisplay=true' >"$work/etc/xdg/autostart/$name.desktop"
+# It does nothing for someone who never opened Ghost, for this one is for everyone on the computer.
+entry Ghost "$name --at-login" 'NoDisplay=true' >"$work/etc/xdg/autostart/$name.desktop"
 
 doc=$work/usr/share/doc/$name
 mkdir -p "$doc"

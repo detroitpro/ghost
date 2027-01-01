@@ -24,10 +24,14 @@ From the [latest release](https://github.com/detroitpro/ghost/releases/latest). 
 - **Arch, Fedora, openSUSE and others:** the `.AppImage`. Make it executable and start it. It puts itself in the menu.
 
 It needs an x86-64 computer, glibc 2.38 or newer, and a desktop that gives programs shortcuts: GNOME 48 or newer, or KDE
-Plasma. **Ubuntu 24.04 comes with GNOME 46, which can't do that.** So far only GNOME is really tried. The first time, the desktop asks for the key (F9, or another) and whether Ghost may type for you.
+Plasma. **Ubuntu 24.04 comes with GNOME 46, which can't do that.** So far only GNOME is really tried.
 
-On GNOME, Ghost writes faster and in more apps with its helper: `gnome-extensions enable ghost@heyghost.app`, then
-log out and in.
+**Then start Ghost from the menu.** It shows you around: your language, your key, and what the desktop asks and why. On GNOME it
+also offers its helper, with which it writes faster and in more programs, from your next login on.
+
+<p align="center">
+  <img src="docs/screenshots/guide.png" width="560" alt="The first page of Ghost's guide: It's alive">
+</p>
 
 Ghost looks for a new version once a day and asks before it takes one.
 
@@ -60,6 +64,7 @@ The last version that had them is [2026.12.12](https://github.com/detroitpro/gho
 | `~/.local/share/ghost/history` | what you said in the last 7 days, as text. Never as sound, never from a password field. "Keep it: not at all" in the window keeps none |
 | `~/.config/ghost/taste.json` | your settings |
 | `~/.local/share/ghost/tongues` | the languages you fetched |
+| `~/.local/state/ghost` | when it last looked for a new version, and that you have seen the guide |
 | the desktop's keyring | the permission to type |
 
 **To remove Ghost:** `sudo apt remove blood-ghost`, or delete the AppImage,

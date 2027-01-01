@@ -54,13 +54,14 @@ apps/linux/update_test.sh               # updates Ghost from a made-up GitHub. N
 apps/linux/gnome-helper/check.sh         # the helper inside GNOME, with stand-ins for GNOME
 apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
 apps/linux/gnome/test.sh window         # clicks and types in Ghost's own window there
+apps/linux/gnome/test.sh guide          # goes through the guide for the first time, with GNOME's own questions
 apps/linux/gnome/test.sh real           # the same with GNOME's own portal, and clicks through its questions
 apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time
 m=~/.cache/ghost/blood; blood run --release hear.main -- $m/en-ru-uk.tzf $m/silero_vad.onnx 10    # say something
 ```
 
-CI runs all of it except the four GNOME tests. They need GNOME Shell, so run them yourself: the bubble's after changing
-`overlay`, `window` after changing that or `panel`, the other two of `linux` after changing `ghost`, `desktop` or `linux`. Run
+CI runs all of it except the five GNOME tests. They need GNOME Shell, so run them yourself: the bubble's after changing
+`overlay`, `window` and `guide` after changing those or `panel`, the other two of `linux` after changing `ghost`, `desktop` or `linux`. Run
 them one after another: each takes many of the file watchers that one user may have.
 
 ## Languages

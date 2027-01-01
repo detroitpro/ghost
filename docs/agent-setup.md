@@ -42,18 +42,12 @@ gh release download -R detroitpro/ghost -p '*.deb' || curl -fsSL "$(curl -fsSL h
 - **Everything else:** `mkdir -p ~/Applications && mv *.AppImage ~/Applications/Ghost.AppImage && chmod +x ~/Applications/Ghost.AppImage`.
   Then `~/Applications/Ghost.AppImage version` prints the version.
 
-## 5. On GNOME: the helper
+## 5. Hand over
 
-It lets Ghost write in more apps. `gnome-extensions enable ghost@heyghost.app`. If GNOME doesn't know it yet, they have to log out
-and in first. A GNOME without `gnome-extensions` works without it.
-
-## 6. Hand over
-
-Ask them to start **Ghost** from the menu. Its window opens, and the desktop asks two things: for the key, and whether Ghost may type ("Remote Desktop").
-Both need a yes. Then they click into a text field, hold the key, talk, and let go.
-
-Ask which language they dictate in. If it isn't English, they choose it under "Language" in the window, or `blood-ghost learn de` does
-it. `blood-ghost learn` alone lists them. Most are fetched from GitHub, about 32 MB.
+Ask them to start **Ghost** from the menu. With an AppImage they double-click it the first time. Ghost's guide opens and takes them
+through it: their language, their key, and two questions from the desktop that need a yes. At the end they say a sentence, and it
+appears. On GNOME the last page offers Ghost's helper, with which it writes in more programs from the next login on. Don't click
+through it for them.
 
 Tell them where things are: names, short words for long texts, past dictations and the switches are in Ghost's window, which opens from
 the menu. It keeps them in `~/.config/ghost/taste.json`.

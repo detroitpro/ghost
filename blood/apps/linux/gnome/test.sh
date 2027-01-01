@@ -3,16 +3,18 @@
 # must arrive. Needs gnome-shell, Xwayland, gnome-keyring, PipeWire and python3-gi with GTK 4, and the models that
 # apps/read_try/test.sh downloads. A stand-in answers for the desktop's portal. With `real` it is GNOME's own, and
 # Ghost starts by way of ../try.sh.
-# With `measure` it prints the numbers for docs/numbers.md. With `window` it uses Ghost's own window.
+# With `measure` it prints the numbers for docs/numbers.md. With `window` it uses Ghost's own window, and with
+# `guide` it goes through the guide for the first time, with GNOME's own portal and the package as people get it.
 # With GHOST=FILE it tests that program and builds none.
-# Usage: blood/apps/linux/gnome/test.sh [real|measure|window] [KEEP_DIR]
+# Usage: blood/apps/linux/gnome/test.sh [real|measure|window|guide] [KEEP_DIR]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
 models=${XDG_CACHE_HOME:-$HOME/.cache}/ghost/blood
 script=session.py portal='python3 "$here/portal.py" &'
 if [[ ${1:-} == real ]]; then script=real_portal.py portal=''; shift; fi
-if [[ ${1:-} == measure || ${1:-} == window ]]; then script=$1.py; shift; fi
+if [[ ${1:-} == guide ]]; then portal=''; fi
+if [[ ${1:-} == measure || ${1:-} == window || ${1:-} == guide ]]; then script=$1.py; shift; fi
 work=${1:-$(mktemp -d)}
 # On a real computer both folders are there before Ghost is.
 mkdir -p "$work"/home/.local/share/{gnome-shell/extensions,applications} && work=$(cd "$work" && pwd)
@@ -20,7 +22,13 @@ mkdir -p "$work"/home/.local/share/{gnome-shell/extensions,applications} && work
 if [[ -n ${GHOST:-} ]]; then cp "$GHOST" "$work/ghost"
 else (cd "$root/blood" && blood build --release linux.main -o "$work/ghost"); fi
 cp -r "$here/../gnome-helper/ghost@heyghost.app" "$work/home/.local/share/gnome-shell/extensions/"
-if [[ $script == window.py ]]; then
+if [[ $script == guide.py ]]; then
+  # The package, unpacked, in the place of an AppImage.
+  GHOST="$work/ghost" "$here/../package.sh" 0.0.1 "$work/package" >/dev/null
+  dpkg-deb -x "$work"/package/*.deb "$work/app" && rm -r "$work/package"
+  export APPDIR="$work/app" APPIMAGE="$work/app/usr/bin/blood-ghost"
+fi
+if [[ $script == window.py || $script == guide.py ]]; then
   # GitHub is made up, but what comes from it is the real German.
   export TONGUES=$models
   file=fr-de.tzf.gz from=https://github.com/dkaraush/tinyasr/raw/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models

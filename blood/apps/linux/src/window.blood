@@ -5,9 +5,9 @@ namespace linux
 /// How many past dictations the window lists.
 priv const MOST_SHOWN: u64 = 200
 
-pub fn open_window(app: str) -> u8
+pub fn open_window(app: str, guide: bool) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
-    be_window(app) catch { e => {
+    be_window(app, guide) catch { e => {
         std.sys.Stdio.eprintln("ghost: no window: $e")
         return 1
     } }
@@ -15,7 +15,7 @@ pub fn open_window(app: str) -> u8
 }
 
 /// Until the user closes it.
-priv fn be_window(app: str)
+priv fn be_window(app: str, guide: bool)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { x11.Error } {
     let s = seat()
     let brush = panel.Brush.new() catch {
@@ -29,14 +29,28 @@ priv fn be_window(app: str)
         ghost.Taste {}
     } }
     p.note = broken.clone()
-    if !desktop.is_running(app) { start(me(s), ["--hello"]) }
+    let runs = desktop.is_running(app)
+    if guide || (!runs && !is_guided()) {
+        p.gnome = on_gnome()
+        p.helper = helper_waits()
+        p.turn(.Alive)
+    } else if !runs { start(me(s), ["--app", app.clone(), "--hello"]) }
+    let asked = Asked {}
     let w = window.Window.open(window.Options { title: "Ghost", app: app.clone(), width: panel.WIDTH, height: panel.HEIGHT })?
     defer window.Window.close(move w)
     let on = look.Canvas.sized(panel.WIDTH, panel.HEIGHT)
+    let begin = std.sys.Clock.now()
     loop {
-        if !p.fetching.is_empty() {
-            std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+        let moves = p.is_guide() || !p.fetching.is_empty()
+        if moves {
+            std.sys.Clock.sleep(std.time.Duration { ns: 40_000_000 })
             w.glance()?
+            p.time = ((std.sys.Clock.now() - begin) / MS).to_f32() / 1000.0
+            p.stale = p.stale || p.moves()
+            p.pressed(w.take_shortcut())
+            if p.waiting { asked.look(mut p, app) }
+        }
+        if !p.fetching.is_empty() {
             match fetched(s, p.fetching) {
                 .Part(share) => p.progress(share),
                 .Done => {
@@ -52,7 +66,7 @@ priv fn be_window(app: str)
             }
         }
         // Without this it would wait for the mouse while there is something to show.
-        let wish: Option<panel.Wish> = if p.fetching.is_empty() || w.has_more() { p.on(mut brush.letters, w.next()?) } else { .None }
+        let wish: Option<panel.Wish> = if !moves || w.has_more() { p.on(mut brush.letters, w.next()?) } else { .None }
         match wish {
             .Some(.Save) => {
                 if broken.is_empty() { write_taste(p.taste) catch { e => p.note = "Not kept: ${e.path}: ${e.kind}" } } else { p.note = broken.clone() }
@@ -80,8 +94,26 @@ priv fn be_window(app: str)
                 p.stale = true
             },
             .Some(.Login(wanted)) => start_at_login(wanted, me(s)) catch { e => p.note = "Not kept: ${e.path}: ${e.kind}" },
+            .Some(.Summon(key)) => {
+                asked = Asked { since: std.sys.Clock.now() }
+                note_step(app, "")
+                // One that runs and has its key keeps it: only the guide was asked for again. One that still waits for an answer
+                // is sent away, and another asks.
+                let runs = desktop.is_running(app)
+                if runs && !noted_key(app).is_empty() { note_step(app, "keys") } else {
+                    if runs { send_away(app) }
+                     start(me(s), ["--app", app.clone(), "--key", key.clone(), "--guide", w.name()])
+                }
+            },
+            .Some(.AskToType) => if !let_ask(app) { p.answered() },
+            .Some(.Helper(wanted)) => switch_helper(wanted) catch { Stuck { why } => p.note = why.clone() },
+            .Some(.Guided) => remember("guided"),
             .Some(.Drag) => w.drag()?,
-            .Some(.Close) => return,
+            .Some(.Close) => {
+                // Whoever got this far has seen it all.
+                if p.page is .Talk | .Home { remember("guided") }
+                return
+            },
             .None => {},
         }
         if p.stale && !w.has_more() {
@@ -90,6 +122,30 @@ priv fn be_window(app: str)
             w.draw(on.pixels)?
         }
     }
+}
+
+/// Ghost has asked the desktop something, and the guide waits until the user has answered.
+@derive(Copy)
+priv struct Asked { since: u64 = 0, looked: u64 = 0, ran: bool = false }
+
+priv fn Asked.look(mut a: Asked, mut p: panel.Panel, app: str) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now - a.looked < 300 * MS { return }
+    a.looked = now
+    let step = noted_step(app)
+    if !p.late && p.page is .Key && now - a.since > 12_000 * MS {
+        p.late = true
+        p.stale = true
+    }
+    if step == "all" || (step == "keys" && p.page is .Key) {
+        p.key = noted_key(app)
+        p.answered()
+        return
+    }
+    // It stops when the desktop says no. Loading takes a moment, so until it was there once that means nothing.
+    let runs = desktop.is_running(app)
+    a.ran = a.ran || runs
+    if (a.ran && !runs) || (!a.ran && now - a.since > 30_000 * MS) { p.refused() }
 }
 
 /// Ghost listens for this language from now on.

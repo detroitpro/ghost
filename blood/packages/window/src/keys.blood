@@ -52,6 +52,7 @@ priv const LOCK: u16 = 0x2
 priv const CTRL: u16 = 0x4
 priv const ALT: u16 = 0x8
 priv const NUM: u16 = 0x10
+priv const SUPER: u16 = 0x40
 priv const LEVEL3: u16 = 0x80
 
 /// `level` counts Shift as 1 and AltGr as 2.
@@ -84,6 +85,29 @@ pub fn Keyboard.stroke(mut k: Keyboard, code: u8, state: u16) -> Stroke {
     if state & ALT != 0 { return .Nothing }
     let upper = state & LOCK != 0 && std.text.is_alphanumeric(letter)
     .Letter(if upper { std.text.upper_char(letter) } else { letter })
+}
+
+/// A key with what is held next to it, as a desktop calls it when a program asks for a shortcut: "F9" or "CTRL+ALT+g". Empty
+/// for one that nobody could spare: a letter on its own, or Shift.
+pub fn Keyboard.shortcut(k: Keyboard, code: u8, state: u16) -> str {
+    let sym = k.sym(code, 0, 0)
+    let held = ""
+    for (bit, name) in [(CTRL, "CTRL+"), (ALT, "ALT+"), (SUPER, "LOGO+"), (SHIFT, "SHIFT+")] { if state & bit != 0 { held.push(name) } }
+    if sym >= 0xffbe && sym <= 0xffd5 { return "${held}F${sym - 0xffbd}" }
+    match sym {
+        0xff13 => return "${held}Pause",
+        0xff14 => return "${held}Scroll_Lock",
+        0xff63 => return "${held}Insert",
+        0xff67 => return "${held}Menu",
+        _ => {},
+    }
+    if state & (CTRL | ALT | SUPER) == 0 { return "" }
+    if sym == 0x20 { return "${held}space" }
+    if (sym >= 0x61 && sym <= 0x7a) || (sym >= 0x30 && sym <= 0x39) {
+        if std.text.Char.check(sym) is .Some(c) { held.push_char(c) }
+        return held
+    }
+    ""
 }
 
 priv fn special(sym: u32) -> Option<Key> {
@@ -130,13 +154,13 @@ priv fn letter_of(sym: u32) -> Option<std.text.Char> {
 priv fn letter(c: std.text.Char) -> Stroke { .Letter(c) }
 
 test "keys write what is on them, in each of three layouts" {
-    // Key 8: a, ф and є. Key 9: Tab. Key 10: the 7 of the number block, which is Home without NumLock. Key 11: q, and @ behind
+    // Key 14: F9. Key 8: a, ф and є. Key 9: Tab. Key 10: the 7 of the number block, which is Home without NumLock. Key 11: q, and @ behind
     // AltGr. Key 12: an accent. Key 13: nothing.
     let reply = Vec.filled(40, 0u8)
     reply[17] = 8
-    reply[20] = 6
+    reply[20] = 7
     let keys: Vec<(u8, u8, Vec<u32>)> = [(3, 2, [0x61, 0x41, 0x6c6, 0x6e6, 0x6a4, 0x6b4]), (1, 2, [0xff09, 0xfe20]), (1, 2, [0xff95, 0xffb7]),
-        (1, 4, [0x65, 0x45, 0x40, 0]), (1, 1, [0xfe51]), (0, 0, [])]
+        (1, 4, [0x65, 0x45, 0x40, 0]), (1, 1, [0xfe51]), (0, 0, []), (1, 1, [0xffc6])]
     for (layouts, wide, syms) in keys {
         for part in [0u8, 0, 0, 0, layouts, wide, syms.len().to_u8(), 0] { reply.push(part) }
         for sym in syms { for i in 0..4u32 { reply.push((sym >> (8 * i) & 0xff).to_u8()) } }
@@ -150,5 +174,7 @@ test "keys write what is on them, in each of three layouts" {
     assert k.stroke(11, LEVEL3) == letter('@') && k.stroke(11, 0) == letter('e')
     assert k.stroke(12, 0) == .Nothing && k.stroke(11, 0) == letter('é') && k.stroke(11, 0) == letter('e')
     assert k.stroke(13, 0) == .Nothing && k.stroke(200, 0) == .Nothing && k.stroke(3, 0) == .Nothing
+    assert k.shortcut(14, 0) == "F9" && k.shortcut(14, CTRL | SHIFT) == "CTRL+SHIFT+F9" && k.shortcut(8, SUPER) == "LOGO+a"
+    assert k.shortcut(8, 0) == "" && k.shortcut(8, SHIFT) == "" && k.shortcut(9, CTRL) == "" && k.stroke(14, 0) == .Nothing
     assert (try Keyboard.read(reply.view_of()[0..reply.len() - 9])).is_err()
 }

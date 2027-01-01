@@ -11,6 +11,8 @@ pub enum Do {
     Window {
         @cli.Command(help: "The name the desktop knows the Ghost by that runs", default: "blood-ghost")
         app: str,
+        @cli.Command(help: "Show the guide for the first time, again")
+        guide: bool,
     }
     /// Listen for another language from now on: `blood-ghost learn de`. Without one it says which there are.
     Learn {
@@ -60,6 +62,10 @@ pub struct Options {
     app: str,
     @cli.Command(help: "Say in a bubble when the key works, and which it is")
     hello: bool,
+    @cli.Command(help: "The window of Ghost's guide. What Ghost has to ask appears in front of it, and when it says so", default: "")
+    guide: str,
+    @cli.Command(help: "Do nothing until someone has opened Ghost from the menu once")
+    at_login: bool,
 }
 
 /// Dictation after dictation, until the desktop goes away or takes the key back. Says why it stopped. When a new
@@ -75,8 +81,8 @@ priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, tongue: str, v: tiny
     defer Wires.release(move w)
     let s = seat()
     scope {
-        let key = fork { watch_key(o.app, o.key, w)? }
-        let escape = fork { watch_escape(o.app, o.hello, lines, w) }
+        let key = fork { watch_key(o.app, o.key, o.guide, w)? }
+        let escape = fork { watch_escape(o.app, o.hello, o.guide, lines, w) }
         let ear = fork { listen_to(o.microphone, w) }
         let reader = fork { read(m, v, w) }
         let quiet = fork { keep_quiet(w) }
@@ -133,6 +139,8 @@ priv fn run(o: Options, said: Vec<str>) -> u8
     fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
     let s = seat()
     move_in(s)
+    if o.at_login && !is_known() { return 0 }
+    remember("known")
     let tongue = taste().tongue
     let m = model(s, tongue, o.model)?
     let v = tinyasr.Vad.load(std.sys.Fs.read(if o.voice.is_empty() { std.path.join(share(s), "silero_vad.onnx") } else { o.voice })?)?
@@ -172,8 +180,15 @@ pub fn main() -> u8 {
             let environment = std.sys.Env.snapshot()
             provide { std.sys.Env.Fixed(move environment), std.sys.ProcSys } {
                 match what {
-                    .Listen(options) => run(options, said)?,
-                    .Window { app } => open_window(app),
+                    .Listen(options) => {
+                        // The very first start belongs to the guide, if there is a screen for it. It starts the Ghost that listens.
+                        if said.is_empty() && !is_known() {
+                            move_in(seat())
+                            if open_window(options.app, true) == 0 { return 0 }
+                        }
+                        run(options, said)?
+                    },
+                    .Window { app, guide } => open_window(app, guide),
                     .Learn { tongue, app, only_fetch } => learn(tongue, app, only_fetch)?,
                     .History { words, most, clear } => {
                         if clear { forget_all()? } else { look_up(spaced(words), most)? }

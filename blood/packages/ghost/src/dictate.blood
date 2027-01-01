@@ -54,8 +54,8 @@ priv fn check(meant: Field) -> Field needs { Desk } fails { Why } {
     now
 }
 
-/// How long a field may take to show what was written. The slowest we saw took 40 ms.
-priv const ARRIVAL: u64 = 1_000 * MS
+/// How long a field may take to show what was written. Mostly that is 40 ms, but on a very busy computer it took over a second.
+priv const ARRIVAL: u64 = 2_000 * MS
 
 /// Some programs take text and lose it, or put it into another of their windows. A field that says how full it is gives that
 /// away. One that doesn't is believed.

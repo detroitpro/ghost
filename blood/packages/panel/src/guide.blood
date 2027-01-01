@@ -1,0 +1,254 @@
+/// The guide for the first time. Ghost wakes up, learns what to listen for, and the desktop's questions come one at a time,
+/// each after it was explained.
+namespace panel
+
+const STEPS: [Page; 6] = [.Alive, .Tongue, .Key, .Typing, .Talk, .Home]
+
+pub fn Panel.is_guide(p: Panel) -> bool { p.at_step() < STEPS.len() }
+
+/// Which page of the guide this is. 6 for the window after it.
+priv fn Panel.at_step(p: Panel) -> u64 {
+    for i in 0..STEPS.len() { if STEPS[i] == p.page { return i } }
+    STEPS.len()
+}
+
+/// A key the way people write it: "Ctrl+Space" for "CTRL+space".
+pub fn shown(trigger: str) -> str {
+    let out = ""
+    for part in trigger.split("+") {
+        let word = match part { "CTRL" => "Ctrl", "ALT" => "Alt", "SHIFT" => "Shift", "LOGO" => "Super", "Scroll_Lock" => "Scroll Lock", "space" => "Space", _ => if part.len() == 1 { std.text.upper(part) } else { part.clone() } }
+        out.push(if out.is_empty() { word } else { "+$word" })
+    }
+    out
+}
+
+/// To another page of the guide.
+pub fn Panel.turn(mut p: Panel, page: Page) {
+    p.page = page
+    p.waiting = false
+    p.late = false
+    p.by_key = false
+    p.note = ""
+    p.stale = true
+    p.focus = if page is .Talk { .Some(.Field(TRIAL)) } else { .None }
+}
+
+/// Someone pressed a key while the guide asks for one.
+pub fn Panel.pressed(mut p: Panel, trigger: str) {
+    if !(p.page is .Key) || p.waiting || trigger.is_empty() { return }
+    p.trigger = trigger.clone()
+    p.stale = true
+}
+
+/// The desktop has its answer, and the guide goes on.
+pub fn Panel.answered(mut p: Panel) { if p.waiting { p.turn(if p.page is .Key { .Typing } else { .Talk }) } }
+
+/// The desktop said no, or nobody answered.
+pub fn Panel.refused(mut p: Panel) {
+    p.waiting = false
+    p.late = false
+    p.note = "It didn't get the key. Try once more, and say yes this time?"
+    p.stale = true
+}
+
+/// Whether Ghost has written something into the field of the guide.
+pub fn Panel.has_heard(p: Panel) -> bool { p.fields[TRIAL].letters.len() > 2 }
+
+/// The big button.
+fn Panel.next(mut p: Panel) -> Option<Wish> {
+    if p.waiting && !p.late { return .None }
+    match p.page {
+        .Alive => p.turn(.Tongue),
+        .Tongue => if p.fetching.is_empty() { p.turn(.Key) },
+        .Key => {
+            p.waiting = true
+            p.late = false
+            p.note = ""
+            return .Some(.Summon(p.trigger.clone()))
+        },
+        .Typing => {
+            p.waiting = true
+            return .Some(.AskToType)
+        },
+        .Talk => p.turn(.Home),
+        _ => {
+            p.turn(.Words)
+            return .Some(.Guided)
+        },
+    }
+    .None
+}
+
+/// What stands on it.
+fn Panel.onward(p: Panel) -> str {
+    match p.page {
+        .Alive => "Wake it up",
+        .Tongue => if p.fetching.is_empty() { "That's mine" } else { "Learning ..." },
+        .Key => if p.late { "Ask again" } else if p.waiting { "Say yes ..." } else { "That one" },
+        .Typing => if p.waiting { "Say yes ..." } else { "Ask me" },
+        .Talk => if p.has_heard() { "It heard me" } else { "Skip" },
+        _ => "Let it haunt",
+    }
+}
+
+/// Whether the big button is the way to go.
+fn Panel.is_ready(p: Panel) -> bool { (!p.waiting || p.late) && p.fetching.is_empty() && (!(p.page is .Talk) || p.has_heard()) }
+
+/// Whether something moves on this page.
+pub fn Panel.moves(p: Panel) -> bool { p.page is .Alive | .Talk | .Home }
+
+fn Panel.guide_places(p: Panel) -> Vec<Place> {
+    let all: Vec<Place> = []
+    match p.page {
+        .Tongue => for i in 0..p.tongues.len() { all.push(place(.Tongue(i), 122.0 + 175.0 * (i % 3).to_f32(), 176.0 + 45.0 * (i / 3).to_f32(), 166.0, 38.0)) },
+        .Talk => all.push(place(.Field(TRIAL), 100.0, 150.0, 560.0, 36.0)),
+        .Home => if p.helper.is_some() { all.push(place(.Helper, 110.0, 318.0, 540.0, 84.0)) },
+        _ => {},
+    }
+    if p.page is .Typing { all.push(place(.Skip, 536.0, 440.0, 64.0, 40.0)) }
+    all.push(place(.Next, 606.0, 440.0, 124.0, 40.0))
+    all.push(place(.Close, 716.0, 10.0, 32.0, 32.0))
+    all
+}
+
+// ---- How it looks ----
+
+priv const MIDDLE: f32 = 380.0
+
+/// A headline in the middle, as large as fits.
+priv fn Brush.shout(mut b: Brush, mut on: look.Canvas, line: str, y: i64, size: f32) {
+    let most: f32 = 690.0
+    let wide = b.tall.width(line, size)
+    let fits = if wide > most { size * most / wide } else { size }
+    b.tall.glow(mut on, line, std.f32.floor(MIDDLE - b.tall.width(line, fits) / 2.0), y, fits, RED)
+}
+
+priv fn Brush.centred(mut b: Brush, mut on: look.Canvas, line: str, y: f32, size: f32, colour: look.Light) {
+    b.say(mut on, line, MIDDLE - b.letters.width(line, size) / 2.0, y, size, colour)
+}
+
+/// Blood on the floor that Ghost rises from.
+priv fn pool(mut on: look.Canvas) {
+    for y in 418..499i64 {
+        for x in 1..759i64 {
+            let (dx, dy) = ((x.to_f32() - MIDDLE) / 392.0, (y.to_f32() - 500.0) / 80.0)
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            if far >= 1.02 { continue }
+            let inside = std.f32.clamp((1.0 - far) * 60.0, 0.0, 1.0) * std.f32.clamp(look.depth(x.to_f32() + 0.5, y.to_f32() + 0.5, ALL, 14.0), 0.0, 1.0)
+            let deep = std.f32.clamp(1.0 - far, 0.0, 1.0)
+            on.over(x, y, look.Light { r: 0.46 + 0.34 * deep, g: 0.055 + 0.08 * deep, b: 0.04 + 0.06 * deep }, inside)
+        }
+    }
+}
+
+/// A key as large as it deserves.
+priv fn Brush.keycap(mut b: Brush, mut on: look.Canvas, word: str, pressed: bool) {
+    let size: f32 = if word.len() < 4 { 52.0 } else { 34.0 }
+    let wide = std.f32.max(b.letters.width(word, size) + 60.0, 132.0)
+    let down: f32 = if pressed { 5.0 } else { 0.0 }
+    let cap = look.Box { left: MIDDLE - wide / 2.0, top: 44.0 + down, width: wide, height: 128.0 }
+    for i in 0..6u64 {
+        let grow = 4.0 * (i + 1).to_f32()
+        on.round(look.Box { left: cap.left - grow, top: cap.top - grow, width: cap.width + 2.0 * grow, height: cap.height + 2.0 * grow }, 26.0 + grow, look.LISTENING, 0.05)
+    }
+    on.round(look.Box { left: cap.left, top: 52.0, width: wide, height: 128.0 }, 26.0, DEEP, 1.0)
+    on.round(cap, 26.0, RED, 1.0)
+    b.say(mut on, word, MIDDLE - b.letters.width(word, size) / 2.0, cap.top + 64.0 + size * 0.36, size, look.NIGHT)
+}
+
+/// Each step is a drop of blood at the bottom.
+priv fn drops(mut on: look.Canvas, step: u64) {
+    for i in 0..STEPS.len() {
+        let x = 34.0 + 17.0 * i.to_f32()
+        let done = i <= step
+        for row in 452..472i64 {
+            for column in (x - 8.0).to_i64()..(x + 8.0).to_i64() {
+                let (dx, dy) = (column.to_f32() + 0.5 - x, row.to_f32() + 0.5 - 464.0)
+                // Round below, and pointed above.
+                let wide = if dy < 0.0 { 4.6 * std.f32.max(1.0 + dy / 8.5, 0.0) } else { std.f32.sqrt(std.f32.max(21.0 - dy * dy, 0.0)) }
+                on.over(column, row, if done { RED } else { look.Light { r: 0.25, g: 0.05, b: 0.045 } }, std.f32.clamp(wide - std.f32.abs(dx) + 0.5, 0.0, 1.0) * std.f32.clamp(dy + 9.0, 0.0, 1.0))
+            }
+        }
+    }
+}
+
+/// Ghost in the guide never stands still, and blinks.
+priv fn Panel.float(p: Panel, mut on: look.Canvas, x: f32, y: f32, size: f32) {
+    let beat = p.time % 4.3
+    let lids = if beat < 0.16 { std.f32.abs(beat - 0.08) / 0.08 } else { 1.0 }
+    on.ghost(x, y + 4.0 * std.f32.sin(p.time * 1.7), size, p.gaze.x, p.gaze.y, lids)
+}
+
+fn Panel.draw_guide(mut p: Panel, mut b: Brush, mut on: look.Canvas) {
+    if b.guide_ground.is_none() { b.guide_ground = .Some(night(MIDDLE, 190.0, 470.0, 330.0)) }
+    if b.guide_ground is .Some(ground) { on.pixels = ground.pixels.clone() }
+    let words = look.Light { r: 0.93, g: 0.79, b: 0.757 }
+    let asks = if p.gnome { "GNOME" } else { "Your desktop" }
+    match p.page {
+        .Alive => {
+            pool(mut on)
+            p.float(mut on, MIDDLE, 108.0, 150.0)
+            b.shout(mut on, "IT’S ALIVE", 272, 78.0)
+            b.centred(mut on, "Hold a key, talk, and the words are at your cursor.", 318.0, 16.5, words)
+            b.centred(mut on, "Nothing you say ever leaves this computer.", 343.0, 16.5, words)
+        },
+        .Tongue => {
+            b.shout(mut on, "WHICH TONGUE IS YOURS?", 88, 60.0)
+            b.centred(mut on, "It listens for one language, and it doesn't guess. You can change it later.", 126.0, 15.5, words)
+            b.centred(mut on, "Those with a number are fetched once, from GitHub.", 149.0, 13.5, DIM)
+        },
+        .Key => {
+            b.keycap(mut on, shown(p.trigger), p.waiting)
+            b.shout(mut on, "PICK A KEY TO SUMMON IT", 250, 62.0)
+            if p.waiting {
+                b.centred(mut on, "$asks asks you twice now: for this key, and for Escape, which sends Ghost away.", 294.0, 15.5, words)
+                b.centred(mut on, if p.late { "Is the question gone? Then let it ask again." } else { "Say yes to both." }, 319.0, 15.5, look.INK)
+            } else {
+                b.centred(mut on, "Press the one you want. F9 is a good one. $asks will ask if that's all right, twice:", 294.0, 15.5, words)
+                b.centred(mut on, "once for this key, and once for Escape, which sends Ghost away.", 319.0, 15.5, words)
+            }
+        },
+        .Typing => {
+            b.shout(mut on, "LET IT HAUNT", 84, 60.0)
+            b.shout(mut on, "YOUR KEYBOARD", 142, 60.0)
+            let lines = if p.gnome { ["GNOME calls this “Remote Desktop”. Don't be scared: it only means that Ghost may", "type for you. Turn on “Allow Remote Interaction”, and click Share."] }
+                else { ["Your desktop asks if Ghost may control the keyboard. Don't be scared: it only means", "that Ghost may type for you. Say yes."] }
+            b.centred(mut on, lines[0], 184.0, 15.5, words)
+            b.centred(mut on, lines[1], 208.0, 15.5, words)
+            if p.gnome { b.dialog(mut on) }
+        },
+        .Talk => {
+            b.shout(mut on, if p.has_heard() { "IT HEARD YOU" } else { "NOW TALK TO IT" }, 88, 62.0)
+            let key = if p.key.is_empty() { shown(p.trigger) } else { p.key.clone() }
+            b.centred(mut on, if p.has_heard() { "Hold $key anywhere, in any program, and it does the same." }
+                else if p.taste.tongue == "en" { "Hold $key and say: “Sorry about the screaming.”" } else { "Hold $key and say something. Anything. It listens." }, 126.0, 15.5, words)
+            if !p.has_heard() { b.centred(mut on, "Does the bubble say that it's on your clipboard? Then press Ctrl+V here.", 214.0, 13.5, DIM) }
+            p.float(mut on, MIDDLE, if p.has_heard() { 306.0 } else { 320.0 }, if p.has_heard() { 140.0 } else { 112.0 })
+        },
+        _ => {
+            p.float(mut on, MIDDLE, 84.0, 104.0)
+            b.shout(mut on, "IT LIVES HERE NOW", 208, 62.0)
+            let key = if p.key.is_empty() { shown(p.trigger) } else { p.key.clone() }
+            b.centred(mut on, "It waits in the dark until you hold $key. Click Ghost in your menu to come back:", 250.0, 15.5, words)
+            b.centred(mut on, "for names it should know, other tongues, and everything you said.", 274.0, 15.5, words)
+        },
+    }
+    drops(mut on, p.at_step())
+    p.parts_of(mut b, mut on)
+    if !p.note.is_empty() { b.centred(mut on, p.note, 400.0, 14.5, RED) }
+}
+
+/// What GNOME's own window looks like, so that nobody is afraid of it.
+priv fn Brush.dialog(mut b: Brush, mut on: look.Canvas) {
+    let grey = look.Light { r: 0.212, g: 0.204, b: 0.227 }
+    let light = look.Light { r: 0.29, g: 0.282, b: 0.31 }
+    let blue = look.Light { r: 0.208, g: 0.518, b: 0.894 }
+    let white = look.Light { r: 1.0, g: 1.0, b: 1.0 }
+    on.round(look.Box { left: 165.0, top: 240.0, width: 430.0, height: 106.0 }, 13.0, grey, 1.0)
+    b.centred(mut on, "Remote Desktop", 267.0, 14.0, white)
+    on.round(look.Box { left: 183.0, top: 284.0, width: 394.0, height: 46.0 }, 9.0, light, 1.0)
+    b.say(mut on, "Allow Remote Interaction", 198.0, 312.0, 14.0, white)
+    on.round(look.Box { left: 507.0, top: 290.0, width: 58.0, height: 34.0 }, 17.0, RED, 1.0)
+    on.round(look.Box { left: 511.0, top: 294.0, width: 50.0, height: 26.0 }, 13.0, blue, 1.0)
+    on.round(look.Box { left: 538.0, top: 297.0, width: 20.0, height: 20.0 }, 10.0, white, 1.0)
+}

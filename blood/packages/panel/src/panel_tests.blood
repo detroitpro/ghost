@@ -61,10 +61,11 @@ test "on the page of the past one can just start to write, and has to say twice 
 test "Tab gets everywhere and back, and what it reaches can be seen" {
     let l = look.Letters.new()?
     let names = [ghost.Term { term: "name $i" } for i in 0..40u64]
-    for page in [panel.Page.Words, .Tongues, .History, .Switches] {
-        let p = panel.Panel { key: "F9", version: "2027.1.0", tongues: [panel.Tongue { code: "$i", name: "$i", megabytes: i } for i in 0..15u64], taste: ghost.Taste { dictionary: names.clone() } }
-        let _ = click(mut p, mut l, .Page(page))
+    for page in [panel.Page.Words, .Tongues, .History, .Switches, .Tongue, .Home] {
+        let p = panel.Panel { key: "F9", version: "2027.1.0", helper: .Some(true), tongues: [panel.Tongue { code: "$i", name: "$i", megabytes: i } for i in 0..15u64], taste: ghost.Taste { dictionary: names.clone() } }
+        if page is .Tongue | .Home { p.turn(page) } else { let _ = click(mut p, mut l, .Page(page)) }
         p.show(mut l, [panel.Past { when: "$i", words: "word" } for i in 0..30u64])
+        let _ = p.on(mut l, .Stroke(.Key(.Tab)))
         let first = p.focused()
         let steps: u64 = 0
         loop {
@@ -74,7 +75,7 @@ test "Tab gets everywhere and back, and what it reaches can be seen" {
             assert p.middle(spot).is_some()
             if p.focused() == first || steps > 200 { break }
         }
-        assert p.focused() == first && steps > 8 && steps < 200
+        assert p.focused() == first && steps > 2 && steps < 200
         let _ = p.on(mut l, .Stroke(.Key(.Tab)))
         let _ = p.on(mut l, .Stroke(.Key(.BackTab)))
         assert p.focused() == first
@@ -88,6 +89,40 @@ test "another language is asked for once, and not the one that is spoken" {
     assert click(mut p, mut l, .Tongue(0)) == .None && click(mut p, mut l, .Tongue(1)) == .Some(.Tongue("de"))
     p.fetching = "de"
     assert click(mut p, mut l, .Tongue(1)) == .None
+}
+
+test "the guide goes on when the desktop has its answer, and not before" {
+    let l = look.Letters.new()?
+    let p = panel.Panel { page: .Alive, helper: .Some(false), tongues: [panel.Tongue { code: "de", name: "Deutsch", megabytes: 32 }] }
+    assert p.on(mut l, .Stroke(.Key(.Escape))) == .None
+    assert p.on(mut l, .Stroke(.Key(.Enter))) == .None && p.page == .Tongue
+    assert click(mut p, mut l, .Tongue(0)) == .Some(.Tongue("de"))
+    p.fetching = "de"
+    assert click(mut p, mut l, .Next) == .None && p.page == .Tongue
+    p.fetching = ""
+    assert click(mut p, mut l, .Next) == .None && p.page == .Key
+    p.pressed("CTRL+space")
+    p.pressed("")
+    assert click(mut p, mut l, .Next) == .Some(.Summon("CTRL+space")) && p.waiting
+    // Too late for another one, and a second click changes nothing.
+    p.pressed("F5")
+    assert p.trigger == "CTRL+space" && click(mut p, mut l, .Next) == .None
+    p.late = true
+    assert click(mut p, mut l, .Next) == .Some(.Summon("CTRL+space")) && p.waiting && !p.late
+    p.refused()
+    assert !p.waiting && !p.note.is_empty() && p.page == .Key && click(mut p, mut l, .Next) == .Some(.Summon("CTRL+space"))
+    p.answered()
+    assert p.page == .Typing && click(mut p, mut l, .Next) == .Some(.AskToType)
+    p.answered()
+    // Ghost types into the field as if it was a keyboard.
+    assert p.page == .Talk && !p.has_heard()
+    let _ = type(mut p, mut l, "Sorry about the screaming.")
+    assert p.has_heard() && click(mut p, mut l, .Next) == .None && p.page == .Home
+    assert click(mut p, mut l, .Helper) == .Some(.Helper(true)) && click(mut p, mut l, .Next) == .Some(.Guided) && !p.is_guide()
+}
+
+test "a key is written the way people do" {
+    assert panel.shown("F9") == "F9" && panel.shown("CTRL+ALT+g") == "Ctrl+Alt+G" && panel.shown("LOGO+space") == "Super+Space" && panel.shown("Scroll_Lock") == "Scroll Lock"
 }
 
 test "where nothing is the window can be moved, and Escape closes it" {

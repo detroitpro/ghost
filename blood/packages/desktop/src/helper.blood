@@ -70,6 +70,16 @@ priv fn helper(mut b: dbus.Bus, member: str, move body: Vec<dbus.Value>) -> Opti
     if answer.is_empty() { .None } else { .Some(answer[0].clone()) }
 }
 
+/// Whether the helper runs.
+pub fn has_helper() -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let here = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        now(mut b)?
+    }
+    here is .Ok(.Some(_))
+}
+
 /// A dictation begins here. `.None` without the helper.
 pub fn aim(mut b: dbus.Bus) -> Option<Aim> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
     if helper(mut b, "BeginDictation", [])? is .Some(.Str(json)) { return decoded<Aim>(json) }

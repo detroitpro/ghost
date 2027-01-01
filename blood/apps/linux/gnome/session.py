@@ -79,7 +79,12 @@ check(
 check("asks at the start if it may type", until(lambda: typing() == ["typing, token none"]))
 
 # GTK gives the first text to the wrong one of two windows that opened together, until each had the
-# keyboard once.
+# keyboard once. Nobody can stop it, but Ghost notices.
+tell_fields("clear")
+end, _ = dictate()
+lost = end.startswith("Copied") and "Lost" in end
+check("words never get lost without a word", held()["text"] == SAID or lost, end, held())
+print(f"     {end}, and the fields have {texts()}")
 focus("chat")
 focus("text")
 end, took = dictate()

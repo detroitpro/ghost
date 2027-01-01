@@ -16,6 +16,8 @@ pub enum Why {
     CannotType
     /// Typing stopped, or the keyboard moved, with some of it written.
     Halfway
+    /// The program took the words, but they aren't in the field.
+    Lost
 }
 
 @derive(Copy, Eq, Show)
@@ -45,26 +47,43 @@ priv fn hear(began: u64) -> bool needs { Key, Escape, Listener, Room, std.sys.Cl
     }
 }
 
-priv fn check(meant: Field) needs { Desk } fails { Why } {
+priv fn check(meant: Field) -> Field needs { Desk } fails { Why } {
     let now = Desk.field()
     if now.secret { fail .Secret }
     if !meant.still(now) { fail .Moved }
+    now
+}
+
+/// How long a field may take to show what was written. The slowest we saw took 40 ms.
+priv const ARRIVAL: u64 = 1_000 * MS
+
+/// Some programs take text and lose it, or put it into another of their windows. A field that says how full it is gives that
+/// away. One that doesn't is believed.
+priv fn arrived(field: Field, before: Option<Filling>) needs { Desk, std.sys.Clock } fails { Why } {
+    let .Some(old) = before else { return }
+    let end = std.sys.Clock.now() + ARRIVAL
+    while Desk.filling(field) is .Some(new) && new == old {
+        if std.sys.Clock.now() >= end { fail .Lost }
+        std.sys.Clock.sleep(std.time.Duration { ns: (20 * MS).to_i64() })
+    }
 }
 
 /// Writes at the cursor, once, and only in the field it was meant for.
-priv fn write(words: Words, meant: Field) needs { Desk } fails { Why } {
-    check(meant)?
-    if Desk.write(words) { return }
+priv fn write(words: Words, meant: Field) needs { Desk, std.sys.Clock } fails { Why } {
+    let field = check(meant)?
+    let before = Desk.filling(field)
+    if Desk.write(words) { return arrived(field, before)? }
     let .Some(plain) = words.plain() else { fail .CannotType }
     Desk.open_keys() catch { _ => fail .CannotType }
     defer Desk.close_keys()
-    check(meant)?
+    let _ = check(meant)?
     Desk.type(plain) catch { _ => fail .Halfway }
-    check(meant) catch { _ => fail .Halfway }
+    let _ = check(meant) catch { _ => fail .Halfway }
+    arrived(field, before)?
 }
 
 /// Gets the words to the cursor, or else to the clipboard.
-priv fn deliver(words: Words, meant: Field) -> Outcome needs { Desk, Clipboard, Memory } {
+priv fn deliver(words: Words, meant: Field) -> Outcome needs { Desk, Clipboard, Memory, std.sys.Clock } {
     let written = try write(words, meant)
     if written is .Err(.Secret) { return .Secret }
     Memory.keep(words, meant.app)
@@ -80,6 +99,7 @@ pub fn Outcome.message(o: Outcome) -> str {
     match o {
         .Written(_) | .Cancelled | .Failed(.Stopped) => "",
         .Copied(.Halfway) => "Only a part was typed. All of it is on your clipboard: press Ctrl+V",
+        .Copied(.Lost) => "Your words got lost on the way. They are on your clipboard: press Ctrl+V",
         .Copied(_) => "On your clipboard. Press Ctrl+V",
         .NothingHeard => "I heard nothing",
         .Secret => "Not in a password field",

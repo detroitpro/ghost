@@ -45,7 +45,7 @@ before, and choose how long it is kept. In a terminal, `blood-ghost history plan
   <img src="docs/screenshots/window.png" width="760" alt="Ghost's window: names it should know, and short words for long texts">
 </p>
 
-It reads English, Russian and Ukrainian, with a [TinyASR](https://github.com/dkaraush/tinyasr) model by Telegram. Ghost isn't
+So far it reads English, with a [TinyASR](https://github.com/dkaraush/tinyasr) model by Telegram. Ghost isn't
 connected with Telegram.
 
 **Gone on purpose:** Tidy, which sent the text to an AI service, and the tray icon.

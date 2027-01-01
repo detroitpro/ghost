@@ -41,8 +41,8 @@ Public recordings of people reading aloud. Names, numbers and spelling count as 
 | 56 of those, from the news | 8.0% | 6.2% with Parakeet, compressed to 8 bits |
 | 115 in English | 8.4% | 9.5% with TinyASR's own program |
 
-The model reads English, Russian and Ukrainian. A second one reads English, Spanish, Italian and Portuguese, with 9.2% wrong in
-English. Only English was tested.
+Ghost reads English only, although the model knows Russian and Ukrainian too. A second model, for English, Spanish, Italian and
+Portuguese, has 9.2% wrong in English.
 
 ## Don't say yet
 

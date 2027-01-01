@@ -48,6 +48,7 @@ NODE = Gio.DBusNodeInfo.new_for_xml(f"""<node>
 <interface name="dev.ghost.Test">
 <method name="Click">{TEXT}</method>
 <method name="Press">{TEXT}<arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+<method name="Rebind">{TEXT}{TEXT}</method>
 <method name="Seen"><arg type="as" direction="out"/></method>
 <method name="Typed"><arg type="s" direction="out"/></method>
 </interface>
@@ -78,6 +79,11 @@ def keyboard():
     return mutter
 
 
+def trigger(name, key):
+    words = {"trigger_description": GLib.Variant("s", f"Press {key}")}
+    return GLib.Variant("a(sa{sv})", [(name, words)])
+
+
 def on_call(_bus, sender, path, interface, member, body, answer):
     args = body.unpack()
     results = {}
@@ -93,6 +99,14 @@ def on_call(_bus, sender, path, interface, member, body, answer):
                 bus.emit_signal(owner, PATH, f"{PORTAL}.GlobalShortcuts", kind, signal)
                 return answer.return_value(GLib.Variant("(b)", (True,)))
         return answer.return_value(GLib.Variant("(b)", (False,)))
+    if member == "Rebind":
+        # Someone chooses another key in the settings.
+        for where, (owner, shortcut) in bound.items():
+            if shortcut == args[0]:
+                changed = GLib.Variant.new_tuple(GLib.Variant("o", where), trigger(*args))
+                kind = f"{PORTAL}.GlobalShortcuts"
+                bus.emit_signal(owner, PATH, kind, "ShortcutsChanged", changed)
+        return answer.return_value(None)
     if member == "Notify":
         seen.append(f"notification: {args[3]}")
         return answer.return_value(GLib.Variant("(u)", (len(seen),)))
@@ -130,6 +144,7 @@ def on_call(_bus, sender, path, interface, member, body, answer):
         name, about = args[1][0]
         bound[args[0]] = (sender, name)
         seen.append(f"{apps[sender]} binds {name} to {about['preferred_trigger']}")
+        results["shortcuts"] = trigger(name, about["preferred_trigger"])
     elif member == "SelectDevices":
         seen.append(f"typing, token {options.get('restore_token', 'none')}")
     elif member == "Start":

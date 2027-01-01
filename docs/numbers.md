@@ -27,7 +27,8 @@ i5-11600K from 2021, without using a graphics card.
 | Reading 10 s of speech | about 0.8 s on one busy core | not measured |
 | Finding the text field with the keyboard | about 0.01 s | not measured |
 | Programs that run | 1 | 2 |
-| Lines of code, tests included | 8,500 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
+| Memory for the window with the settings | 13 to 15 MB, only while it is open | 0.33 GB for the desktop app, which always ran |
+| Lines of code, tests included | 10,700 | 64,900 (51,180 of Rust, 11,555 of TypeScript, 2,156 of CSS), for more features |
 
 ## How many words are wrong
 
@@ -59,6 +60,7 @@ Before the website goes up, and after anything that could change a number:
 
 ```sh
 blood/apps/linux/gnome/test.sh measure     # memory, processor, start, key to text. About a minute, on a quiet computer
+blood/apps/linux/gnome/test.sh window      # what the window needs
 blood run mic_try.main -- listen 2         # the first sound of your own microphone
 ls -l ~/.cache/ghost/blood                 # the models
 blood/apps/linux/package.sh 0.0.1 /tmp/p   # the size of the download

@@ -1,0 +1,113 @@
+namespace panel_tests
+
+priv fn type(mut p: panel.Panel, mut l: look.Letters, text: str) -> Option<panel.Wish> {
+    let last: Option<panel.Wish> = .None
+    for c in text.chars() { last = p.on(mut l, .Stroke(.Letter(c))) }
+    last
+}
+
+/// Clicks the middle of a spot, as the mouse would.
+priv fn click(mut p: panel.Panel, mut l: look.Letters, spot: panel.Spot) -> Option<panel.Wish> {
+    let .Some((x, y)) = p.middle(spot) else { return .None }
+    p.on(mut l, .Press { x, y })
+}
+
+test "a name goes into the list with everything Ghost may hear instead" {
+    let l = look.Letters.new()?
+    let p = panel.Panel {}
+    assert click(mut p, mut l, .AddName) == .None && p.taste.dictionary.is_empty()
+    let _ = type(mut p, mut l, "Postgre SQL")
+    for _ in 0..3u64 { let _ = p.on(mut l, .Stroke(.Key(.Left))) }
+    let _ = p.on(mut l, .Stroke(.Key(.Back)))
+    let _ = p.on(mut l, .Stroke(.Key(.Tab)))
+    let _ = type(mut p, mut l, "post gress, postgres ,")
+    assert p.on(mut l, .Stroke(.Key(.Enter))) == .Some(.Save)
+    assert p.taste.dictionary == [ghost.Term { term: "PostgreSQL", sounds_like: ["post gress", "postgres"] }]
+    // The same name again takes the place of the first.
+    let _ = type(mut p, mut l, "postgresql")
+    assert p.on(mut l, .Stroke(.Key(.Enter))) == .Some(.Save)
+    assert p.taste.dictionary == [ghost.Term { term: "postgresql" }]
+    assert click(mut p, mut l, .DropName(0)) == .Some(.Save) && p.taste.dictionary.is_empty()
+}
+
+test "a short word needs its long text, which may have several lines" {
+    let l = look.Letters.new()?
+    let p = panel.Panel {}
+    let _ = click(mut p, mut l, .Field(panel.SAY))
+    let _ = type(mut p, mut l, "sign off")
+    assert p.on(mut l, .Stroke(.Key(.Enter))) == .None && p.taste.snippets.is_empty()
+    assert p.on(mut l, .Stroke(.Control(std.text.Char('v')))) == .Some(.Paste)
+    let _ = p.on(mut l, .Paste("Thanks!\r\nMe"))
+    assert p.on(mut l, .Stroke(.Key(.Enter))) == .Some(.Save)
+    assert p.taste.snippets == [ghost.Snippet { say: "sign off", write: "Thanks!\nMe" }]
+    // A click takes it back into the fields.
+    let _ = click(mut p, mut l, .Snippet(0))
+    let _ = type(mut p, mut l, "!")
+    assert p.on(mut l, .Stroke(.Key(.Enter))) == .Some(.Save) && p.taste.snippets == [ghost.Snippet { say: "sign off", write: "Thanks!\nMe!" }]
+}
+
+test "on the page of the past one can just start to write, and has to say twice that all of it goes" {
+    let l = look.Letters.new()?
+    let p = panel.Panel {}
+    assert click(mut p, mut l, .Page(.History)) == .Some(.Search)
+    assert type(mut p, mut l, "moon") == .Some(.Search) && p.searched() == "moon"
+    assert click(mut p, mut l, .Bury) == .None
+    p.show(mut l, [panel.Past { when: "Today 17:42", words: "To the moon\nand back" }])
+    assert click(mut p, mut l, .Said(0)) == .Some(.Copy("To the moon\nand back"))
+    assert click(mut p, mut l, .Bury) == .None && click(mut p, mut l, .Keep(0)) == .Some(.Save) && p.taste.history_days == 0
+    assert click(mut p, mut l, .Bury) == .None && click(mut p, mut l, .Bury) == .Some(.Bury)
+}
+
+test "Tab gets everywhere and back, and what it reaches can be seen" {
+    let l = look.Letters.new()?
+    let names = [ghost.Term { term: "name $i" } for i in 0..40u64]
+    for page in [panel.Page.Words, .History, .Switches] {
+        let p = panel.Panel { key: "F9", version: "2027.1.0", taste: ghost.Taste { dictionary: names.clone() } }
+        let _ = click(mut p, mut l, .Page(page))
+        p.show(mut l, [panel.Past { when: "$i", words: "word" } for i in 0..30u64])
+        let first = p.focused()
+        let steps: u64 = 0
+        loop {
+            let _ = p.on(mut l, .Stroke(.Key(.Tab)))
+            steps += 1
+            let .Some(spot) = p.focused() else { break }
+            assert p.middle(spot).is_some()
+            if p.focused() == first || steps > 200 { break }
+        }
+        assert p.focused() == first && steps > 8 && steps < 200
+        let _ = p.on(mut l, .Stroke(.Key(.Tab)))
+        let _ = p.on(mut l, .Stroke(.Key(.BackTab)))
+        assert p.focused() == first
+    }
+}
+
+test "where nothing is the window can be moved, and Escape closes it" {
+    let l = look.Letters.new()?
+    let p = panel.Panel {}
+    assert p.on(mut l, .Press { x: 600.0, y: 30.0 }) == .Some(.Drag)
+    assert click(mut p, mut l, .Close) == .Some(.Close) && p.on(mut l, .Stroke(.Key(.Escape))) == .Some(.Close)
+    let _ = click(mut p, mut l, .Page(.Switches))
+    assert click(mut p, mut l, .Quiet) == .Some(.Save) && !p.taste.quiet
+    assert click(mut p, mut l, .Login) == .Some(.Login(true))
+}
+
+test "whatever someone does, the fields and lists stay whole" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let l = look.Letters.new()?
+    let p = panel.Panel { key: "F9", version: "1" }
+    for _ in 0..40u64 {
+        let input: window.Input = match t.pick(9) {
+            0 => .Stroke(.Key(.Tab)),
+            1 => .Stroke(.Key(.Enter)),
+            2 => .Stroke(.Letter(std.text.Char('ж'))),
+            3 => .Stroke(.Key(.Back)),
+            4 => .Stroke(.Key(.Left)),
+            5 => .Paste("a, b\n\0c"),
+            6 => .Wheel(t.pick(2) == 0),
+            _ => .Press { x: t.pick(760).to_f32(), y: t.pick(500).to_f32() },
+        }
+        if p.on(mut l, input) == .Some(.Search) { p.show(mut l, [panel.Past { when: "$i", words: "ж" } for i in 0..t.pick(20)]) }
+        for term in p.taste.dictionary { assert !term.term.trim().is_empty() && !term.term.contains("\n") && !term.term.contains("\0") }
+        for s in p.taste.snippets { assert !s.say.trim().is_empty() && !s.write.trim().is_empty() }
+    }
+}

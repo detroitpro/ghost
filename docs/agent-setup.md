@@ -17,7 +17,6 @@ person's own user.
 - What was said in the last 7 days is kept as text on this computer. That can be turned off.
 - Once a day Ghost asks GitHub whether there is a new version. That can be turned off too.
 - The download is about 40 MB. The `.deb` needs their password once, typed by them.
-- There is no settings window yet.
 
 ## 2. Look at the computer
 
@@ -50,8 +49,8 @@ and in first. A GNOME without `gnome-extensions` works without it.
 
 ## 6. Hand over
 
-Ask them to start **Ghost** from the menu. The desktop asks two things: for the key, and whether Ghost may type ("Remote Desktop").
+Ask them to start **Ghost** from the menu. Its window opens, and the desktop asks two things: for the key, and whether Ghost may type ("Remote Desktop").
 Both need a yes. Then they click into a text field, hold the key, talk, and let go.
 
-Tell them where things are: settings in `~/.config/ghost/taste.json` (nothing there until they want something changed), past dictations
-with `blood-ghost history`.
+Tell them where things are: names, short words for long texts, past dictations and the switches are in Ghost's window, which opens from
+the menu. It keeps them in `~/.config/ghost/taste.json`.

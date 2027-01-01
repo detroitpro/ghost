@@ -317,27 +317,28 @@ priv fn offer_new(mut b: dbus.Bus, s: Seat, mine: update.Version) -> bool
     false
 }
 
-/// `blood-ghost update`: the same, for a terminal. Whoever types it doesn't have to be asked.
+/// `blood-ghost update`
 pub fn update_now(app: str) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Stuck } {
+    // Asked before, for afterwards this program isn't in its place anymore.
     let s = seat()
-    let .Some(mine) = version(s) else {
-        std.sys.Stdio.eprintln("This Ghost was built from the source, so it doesn't update itself.")
-        return 1
-    }
-    let .Some(offer) = look(s, mine)? else {
-        std.sys.Stdio.eprintln("You have the newest Ghost, ${mine.name()}.")
-        return 0
-    }
+    std.sys.Stdio.eprintln(renew_now(app, s)?)
+    if s is .Loose { 1 } else { 0 }
+}
+
+/// The same for someone who asked for it, in a terminal or in the window, so nobody has to ask them. Gives what to tell.
+pub fn renew_now(app: str, s: Seat) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Stuck } {
+    let .Some(mine) = version(s) else { return "This Ghost was built from the source, so it doesn't update itself." }
+    let .Some(offer) = look(s, mine)? else { return "You have the newest Ghost, ${mine.name()}." }
     std.sys.Stdio.eprintln("Getting Ghost ${offer.version.name()} ...")
     take(s, offer, mine)?
-    std.sys.Stdio.eprintln("Ghost ${offer.version.name()} is in place.")
     let told = try {
         let b = dbus.Bus.session()?
         defer dbus.Bus.close(move b)
         let _ = b.call(dbus.Call { to: ear_of(app), path: OURS, interface: "app.heyghost.Ghost", member: "Renewed" })?
     }
     // It doesn't have to be running.
-    if told.is_err() { std.sys.Stdio.eprintln("It starts the next time you start Ghost.") }
-    0
+    let more = if told.is_err() { " It starts the next time you start Ghost." } else { "" }
+    "Ghost ${offer.version.name()} is in place.$more"
 }

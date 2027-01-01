@@ -1,4 +1,4 @@
-/// The part of the X11 protocol that overlays and the clipboard need: requests as bytes, replies as values. Nothing here
+/// The part of the X11 protocol that overlays, windows and the clipboard need: requests as bytes, replies as values. Nothing here
 /// touches a socket, so all of it is tested without a display.
 namespace x11.wire
 
@@ -325,4 +325,109 @@ pub fn packet(p: [u8]) -> Packet fails { Bad } {
         1 => .Reply(std.bytes.load_u32_le(p, 4).to_u64() * 4),
         code => .Event(code & 0x7f),
     }
+}
+
+/// A window like any other: the window manager places it, and it takes keys and clicks.
+pub fn create_app_window(mut out: std.bytes.Bytes, id: u32, root: u32, visual: u32, colormap: u32, at: Place) {
+    begin(mut out, 1, 32, 12)
+    out.push_u32_le(id)
+    out.push_u32_le(root)
+    push_place(mut out, at)
+    out.push_u16_le(0)
+    out.push_u16_le(1)
+    out.push_u32_le(visual)
+    // Background pixel, border pixel, which events we want, colormap.
+    out.push_u32_le(0x2 | 0x8 | 0x800 | 0x2000)
+    out.push_u32_le(0)
+    out.push_u32_le(0)
+    // Keys, buttons, the mouse leaving and moving, what has to be drawn again.
+    out.push_u32_le(0x1 | 0x4 | 0x20 | 0x40 | 0x8000)
+    out.push_u32_le(colormap)
+}
+
+/// From here on key events say which of several layouts is on, in bits 13 and 14 of `state`, and the server sends an event
+/// of its own when a layout changes. `op` is what `query_extension("XKEYBOARD")` gave. Has a reply.
+pub fn use_layouts(mut out: std.bytes.Bytes, op: u8) {
+    begin(mut out, op, 0, 2)
+    out.push_u16_le(1)
+    out.push_u16_le(0)
+    // Another keyboard, or another map of it: 1 and 2. All there is to say about the map.
+    begin(mut out, op, 1, 4)
+    for part in [MAIN_KEYBOARD, 3u16, 0, 3, 0xff, 0xff] { out.push_u16_le(part) }
+}
+
+priv const MAIN_KEYBOARD: u16 = 0x100
+
+/// Asks what each key writes, in each layout.
+pub fn get_keys(mut out: std.bytes.Bytes, op: u8) {
+    begin(mut out, op, 8, 7)
+    out.push_u16_le(MAIN_KEYBOARD)
+    out.push_u16_le(0x2)
+    for _ in 0..10u64 { out.push_u16_le(0) }
+}
+
+/// Asks whoever has `selection` to put it into `property` of our window. A `SELECTION_NOTIFY` says when it's there.
+pub fn convert_selection(mut out: std.bytes.Bytes, window: u32, selection: u32, target: u32, property: u32) {
+    begin(mut out, 24, 0, 6)
+    out.push_u32_le(window)
+    out.push_u32_le(selection)
+    out.push_u32_le(target)
+    out.push_u32_le(property)
+    out.push_u32_le(0)
+}
+
+/// Asks for a property and removes it. The reply has up to `most` bytes of it.
+pub fn take_property(mut out: std.bytes.Bytes, window: u32, property: u32, most: u32) {
+    begin(mut out, 20, 1, 6)
+    out.push_u32_le(window)
+    out.push_u32_le(property)
+    out.push_u32_le(0)
+    out.push_u32_le(0)
+    out.push_u32_le(most / 4)
+}
+
+/// The bytes in the reply to `take_property`.
+pub fn property_bytes(reply: [u8]) -> Vec<u8> fails { Bad } {
+    if reply.len() < 32 { fail Bad { what: "short packet" } }
+    let n = std.bytes.load_u32_le(reply, 16).to_u64() * (reply[1].to_u64() / 8)
+    if reply.len() < 32 + n { fail Bad { what: "short property" } }
+    reply[32..32 + n].to_vec()
+}
+
+/// Tells the window manager something about `window`, such as that the user drags it.
+pub fn tell_manager(mut out: std.bytes.Bytes, root: u32, window: u32, what: u32, values: [u32; 5]) {
+    begin(mut out, 25, 0, 11)
+    out.push_u32_le(root)
+    // To whoever manages windows.
+    out.push_u32_le(0x80000 | 0x100000)
+    out.push_byte(CLIENT_MESSAGE)
+    out.push_byte(32)
+    out.push_u16_le(0)
+    out.push_u32_le(window)
+    out.push_u32_le(what)
+    for v in values { out.push_u32_le(v) }
+}
+
+/// Lets go of the mouse, so that the window manager can take it for a drag.
+pub fn ungrab_pointer(mut out: std.bytes.Bytes) {
+    begin(mut out, 27, 0, 2)
+    out.push_u32_le(0)
+}
+
+pub const KEY_PRESS: u8 = 2
+pub const BUTTON_PRESS: u8 = 4
+pub const MOTION: u8 = 6
+pub const LEAVE: u8 = 8
+pub const EXPOSE: u8 = 12
+pub const SELECTION_NOTIFY: u8 = 31
+pub const CLIENT_MESSAGE: u8 = 33
+
+/// What a key, button or mouse event says: which key or button, where in the window and on the screen, and what is held.
+@derive(Copy, Eq, Show)
+pub struct Hand { pub which: u8, pub x: i16, pub y: i16, pub root_x: i16, pub root_y: i16, pub state: u16 }
+
+pub fn hand(event: [u8]) -> Hand fails { Bad } {
+    if event.len() < 32 { fail Bad { what: "short packet" } }
+    Hand { which: event[1], root_x: std.bytes.load_u16_le(event, 20).to_i16(), root_y: std.bytes.load_u16_le(event, 22).to_i16(),
+        x: std.bytes.load_u16_le(event, 24).to_i16(), y: std.bytes.load_u16_le(event, 26).to_i16(), state: std.bytes.load_u16_le(event, 28) }
 }

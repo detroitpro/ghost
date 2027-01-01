@@ -31,15 +31,16 @@ for file in extension.js metadata.json; do
 done
 put 644 "$root/blood/packages/look/icon.svg" "usr/share/icons/hicolor/scalable/apps/$name.svg"
 
-entry() { # NAME EXTRA...
+entry() { # NAME COMMAND EXTRA...
   printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$1" 'Comment=Hold a key, talk, and the words are at your cursor' \
-    'Exec=blood-ghost' "Icon=$name" 'Terminal=false' "${@:2}"
+    "Exec=$2" "Icon=$name" 'Terminal=false' "${@:3}"
 }
 mkdir -p "$work"/usr/share/applications "$work/etc/xdg/autostart"
-entry Ghost 'Categories=Utility;' >"$work/usr/share/applications/$name.desktop"
+# The menu opens the window, which starts the Ghost that listens if none does.
+entry Ghost "$name window" 'Categories=Utility;' >"$work/usr/share/applications/$name.desktop"
 # The desktop lets Ghost have Escape under a name of its own, and a name counts only with a file like this.
-entry 'Ghost: stop dictating' 'NoDisplay=true' >"$work/usr/share/applications/$name.Cancel.desktop"
-entry Ghost 'NoDisplay=true' >"$work/etc/xdg/autostart/$name.desktop"
+entry 'Ghost: stop dictating' $name 'NoDisplay=true' >"$work/usr/share/applications/$name.Cancel.desktop"
+entry Ghost $name 'NoDisplay=true' >"$work/etc/xdg/autostart/$name.desktop"
 
 doc=$work/usr/share/doc/$name
 mkdir -p "$doc"
@@ -49,6 +50,7 @@ mkdir -p "$doc"
   cat "$root/blood/packages/tinyasr/NOTICE" "$root/blood/packages/tinyasr/LICENSE"
   printf '\n\n---- The voice detector is Silero VAD, https://github.com/snakers4/silero-vad, MIT ----\n'
   printf '\n\n---- The letters are Inter ----\n\n'; cat "$root/blood/packages/look/font/OFL.txt"
+  printf '\n\n---- Those of the headlines are Libre Caslon Condensed ----\n\n'; cat "$root/blood/packages/look/font/OFL-caslon.txt"
 } >"$doc/copyright"
 
 # The AppImage is the same folder, packed, behind a small program that opens it. That one needs nothing installed.

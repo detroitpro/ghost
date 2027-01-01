@@ -111,6 +111,9 @@ pub fn Line.event(mut l: Line) -> Vec<u8> needs { std.sys.Net } fails { Error } 
     l.rx.view_of().to_vec()
 }
 
+/// Whether an event came while we waited for a reply.
+pub fn Line.has_events(l: Line) -> bool { !l.events.is_empty() }
+
 /// Reads one packet into `rx`: true for a reply, false for an event.
 priv fn Line.packet(mut l: Line) -> bool needs { std.sys.Net } fails { Error } {
     l.rx.clear()

@@ -136,7 +136,7 @@ pub fn Portal.bind(mut p: Portal, id: str, says: str, key: str, wait: u64) -> Bo
         fail refusal(e)
     }
     match bound {
-        .Ok(results) => Bound { session, trigger: trigger(results, id) },
+        .Ok(results) => Bound { session, trigger: if results.at("shortcuts") is .Some(list) { trigger(list, id) } else { "" } },
         .Err(e) => {
             p.end(session)
             fail e.clone()
@@ -145,8 +145,8 @@ pub fn Portal.bind(mut p: Portal, id: str, says: str, key: str, wait: u64) -> Bo
 }
 
 /// What the desktop says about the key of the shortcut `id`.
-priv fn trigger(results: dbus.Value, id: str) -> str {
-    if results.at("shortcuts") is .Some(.Array(list)) {
+priv fn trigger(shortcuts: dbus.Value, id: str) -> str {
+    if shortcuts is .Array(list) {
         for item in list.items {
             if item is .Struct(pair) && pair.items.len() == 2 && pair.items[0] == dbus.text(id)
                 && pair.items[1].at("trigger_description") is .Some(.Str(words)) { return words.clone() }
@@ -157,22 +157,33 @@ priv fn trigger(results: dbus.Value, id: str) -> str {
 
 test "the desktop's words for the key" {
     let one = dbus.structure([dbus.text("dictate"), dbus.options([("trigger_description", dbus.text("Press F9"))])])
-    let results = dbus.options([("shortcuts", .Array(dbus.List { of: "(sa{sv})", items: [move one] }))])
-    assert trigger(results, "dictate") == "Press F9"
-    assert trigger(results, "cancel") == "" && trigger(dbus.options([]), "dictate") == ""
+    let list = dbus.Value.Array(dbus.List { of: "(sa{sv})", items: [move one] })
+    assert trigger(list, "dictate") == "Press F9"
+    assert trigger(list, "cancel") == "" && trigger(dbus.options([]), "dictate") == ""
 }
 
-/// Waits for the shortcut `id` of `session`: true for down, false for up, `.None` when the time is up.
-pub fn Portal.press(mut p: Portal, session: str, id: str, wait: u64) -> Option<bool>
+/// What can happen to a key that is ours.
+@derive(Eq, Show)
+pub enum Press {
+    Down
+    Up
+    /// The user chose another one in the desktop's settings. Its name, as in `Bound`.
+    Changed { trigger: str }
+}
+
+/// Waits for the shortcut `id` of `session`. `.None` when the time is up.
+pub fn Portal.press(mut p: Portal, session: str, id: str, wait: u64) -> Option<Press>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
     let end = std.sys.Clock.now() + wait
     loop {
         let now = std.sys.Clock.now()
         let .Some(m) = p.bus.next(if end > now { end - now } else { 0 }) catch { e => fail refusal(e) } else { return .None }
-        if m.interface != SHORTCUTS || m.body.len() < 2 || m.body[0] != dbus.Value.Path(session.clone()) || m.body[1] != dbus.text(id) { continue }
+        if m.interface != SHORTCUTS || m.body.len() < 2 || m.body[0] != dbus.Value.Path(session.clone()) { continue }
+        if m.member == "ShortcutsChanged" { return .Some(.Changed(trigger(m.body[1], id))) }
+        if m.body[1] != dbus.text(id) { continue }
         match m.member {
-            "Activated" => return .Some(true),
-            "Deactivated" => return .Some(false),
+            "Activated" => return .Some(.Down),
+            "Deactivated" => return .Some(.Up),
             _ => {},
         }
     }

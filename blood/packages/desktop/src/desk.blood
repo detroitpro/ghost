@@ -38,12 +38,24 @@ pub fn Lines.open(app: str) -> Lines needs { std.sys.Env, std.sys.Unix, std.sys.
     Lines { app: app.clone(), session: move session, portal: move portal, aim: .None, keys: .None, typing: .None, note: "", broken: false }
 }
 
+priv fn only_name(app: str) -> str { "app.heyghost.Ghost.${app.replace("-", "_").replace(".", "_")}" }
+
+/// Whether a Ghost listens already.
+pub fn is_running(app: str) -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let owned = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        b.call(dbus.Call { to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
+            member: "NameHasOwner", body: [dbus.text(only_name(app))] })?
+    }
+    owned is .Ok(answer) && answer == [dbus.Value.Bool(true)]
+}
+
 /// Takes a name on the bus that only one program can have. Two Ghosts would both write every dictation.
 priv fn only_one(mut session: dbus.Bus, app: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
-    let name = "app.heyghost.Ghost.${app.replace("-", "_").replace(".", "_")}"
     // 4: don't queue for it. The answer is 1 when it is ours now, and 4 when it was already.
     let got = session.call(dbus.Call { to: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus",
-        member: "RequestName", body: [dbus.text(name), .U32(4)] }) catch { e => fail refusal(e) }
+        member: "RequestName", body: [dbus.text(only_name(app)), .U32(4)] }) catch { e => fail refusal(e) }
     if got != [dbus.Value.U32(1)] && got != [dbus.Value.U32(4)] { fail .Twice }
 }
 

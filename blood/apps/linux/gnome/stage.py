@@ -32,6 +32,12 @@ def helper(method):
     )
 
 
+def portal(method, *args):
+    """Asks the stand-in for the desktop's portal."""
+    where = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "dev.ghost.Test")
+    return (call(*where, method, *args) or [None])[0]
+
+
 def until(what, seconds=10.0):
     end = time.monotonic() + seconds
     while not what():
@@ -108,6 +114,15 @@ def paste():
         hold(code, down)
 
 
+def photograph(name):
+    """Takes a picture of both screens."""
+    # GNOME does that only for its own programs, so take the name of one.
+    Gio.bus_own_name_on_connection(bus, "org.gnome.SettingsDaemon.MediaKeys", 0, None, None)
+    shots, file = "org.gnome.Shell.Screenshot", str(work / name)
+    call(shots, "/org/gnome/Shell/Screenshot", shots, "Screenshot", "(bbs)", True, False, file)
+    return file
+
+
 # Ghost's voice bars, the dot of a message, and its words, as they end up on the screen.
 RED, PALE, INK = (255, 42, 34), (255, 179, 166), (245, 233, 227)
 
@@ -118,13 +133,7 @@ def below_cursor(colour, cursor=None):
     `cursor` is another place to look below.
     """
     x, y, high = cursor or helper("Where")["caret"]
-    # GNOME takes pictures only for its own programs, so take the name of one.
-    name = "org.gnome.SettingsDaemon.MediaKeys"
-    Gio.bus_own_name_on_connection(bus, name, 0, None, None)
-    file = str(work / "bubble.png")
-    shots = "org.gnome.Shell.Screenshot"
-    call(shots, "/org/gnome/Shell/Screenshot", shots, "Screenshot", "(bbs)", False, False, file)
-    image = GdkPixbuf.Pixbuf.new_from_file(file)
+    image = GdkPixbuf.Pixbuf.new_from_file(photograph("bubble.png"))
     data, line, step = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
     count = 0
     for row in range(y + high, y + high + 100):

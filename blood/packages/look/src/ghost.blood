@@ -1,0 +1,63 @@
+/// Ghost itself, at any size: the shape of `icon.svg`, with eyes that look somewhere.
+namespace look
+
+priv const TOP: Light = Light { r: 1.0, g: 0.29, b: 0.24 }
+priv const HEM: Light = Light { r: 0.827, g: 0.082, b: 0.102 }
+
+priv fn oval(x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> f32 {
+    let (px, py) = (x - cx, y - cy)
+    let near = std.f32.sqrt(px * px / (rx * rx) + py * py / (ry * ry))
+    let steep = std.f32.sqrt(px * px / (rx * rx * rx * rx) + py * py / (ry * ry * ry * ry))
+    if steep < 0.0001 { -std.f32.min(rx, ry) } else { near * (near - 1.0) / steep }
+}
+
+priv fn leaning(x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32, turn: f32) -> f32 {
+    let (c, s) = (std.f32.cos(turn), std.f32.sin(turn))
+    oval((x - cx) * c + (y - cy) * s, (y - cy) * c - (x - cx) * s, 0.0, 0.0, rx, ry)
+}
+
+/// How far a point is outside of the body. The body is 24 wide and high, as in the icon.
+priv fn body(x: f32, y: f32) -> f32 {
+    let head = std.f32.sqrt((x - 12.0) * (x - 12.0) + (y - 10.0) * (y - 10.0)) - 7.0
+    let wide = 7.0 + 0.4 * std.f32.clamp((y - 10.0) / 7.0, 0.0, 1.0)
+    let robe = std.f32.max(std.f32.abs(x - 12.0) - wide, std.f32.max(10.0 - y, y - 18.6))
+    let d = std.f32.min(head, robe)
+    for cx in [7.07f32, 12.0f32, 16.93f32] { d = std.f32.min(d, oval(x, y, cx, 18.55, 2.47, 1.75)) }
+    std.f32.min(d, std.f32.min(leaning(x, y, 4.116, 14.53, 1.9, 1.3, 2.583), leaning(x, y, 20.064, 12.66, 1.9, 1.3, -0.314)))
+}
+
+/// Drips from the hem: where, and how long.
+priv const DRIPS: [[f32; 2]; 3] = [[6.65, 3.6], [12.1, 1.8], [17.05, 4.9]]
+
+/// Draws Ghost with its middle at `x`, `y`. Its eyes look towards `at_x`, `at_y`.
+pub fn Canvas.ghost(mut on: Canvas, x: f32, y: f32, size: f32, at_x: f32, at_y: f32) {
+    let unit = size / 24.0
+    let (left, top) = (x - 12.0 * unit, y - 12.0 * unit)
+    let light = 6.0 * unit
+    for row in (top - light).to_i64()..(top + size + light + 2.0 * unit).to_i64() {
+        for column in (left - light).to_i64()..(left + size + light).to_i64() {
+            let (u, v) = ((column.to_f32() + 0.5 - left) / unit, (row.to_f32() + 0.5 - top) / unit)
+            let d = body(u, v)
+            if d > 0.0 {
+                let near = std.f32.clamp(1.0 - d / 6.0, 0.0, 1.0)
+                on.over(column, row, LISTENING, near * near * near * 0.42)
+            }
+            let low = std.f32.clamp((v - 3.0) / 17.0, 0.0, 1.0)
+            let colour = Light { r: TOP.r + (HEM.r - TOP.r) * low, g: TOP.g + (HEM.g - TOP.g) * low, b: TOP.b + (HEM.b - TOP.b) * low }
+            on.over(column, row, colour, std.f32.clamp(0.5 - d * unit, 0.0, 1.0))
+        }
+    }
+    for drip in DRIPS { on.round(Box { left: left + (drip[0] - 0.62) * unit, top: top + 19.0 * unit, width: 1.24 * unit, height: drip[1] * unit }, 0.62 * unit, HEM, 1.0) }
+    let (dx, dy) = (at_x - x, at_y - (top + 9.9 * unit))
+    let far = std.f32.sqrt(dx * dx + dy * dy) + 1.0
+    let turn = std.f32.min(far / 160.0, 1.0) * 0.85
+    for eye in [9.55f32, 14.45f32] {
+        let (cx, cy) = (eye + dx / far * turn, 9.9 + dy / far * turn)
+        for row in (top + (cy - 2.4) * unit).to_i64()..(top + (cy + 2.4) * unit).to_i64() + 1 {
+            for column in (left + (cx - 1.6) * unit).to_i64()..(left + (cx + 1.6) * unit).to_i64() + 1 {
+                let (u, v) = ((column.to_f32() + 0.5 - left) / unit, (row.to_f32() + 0.5 - top) / unit)
+                on.over(column, row, INK, std.f32.clamp(0.5 - oval(u, v, cx, cy, 1.25, 2.05) * unit, 0.0, 1.0))
+            }
+        }
+    }
+}

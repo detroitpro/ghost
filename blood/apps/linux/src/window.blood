@@ -1,0 +1,154 @@
+/// `blood-ghost window`: Ghost's small window. It is a program of its own, so the Ghost that listens carries nothing for it
+/// and everything it took is free again when it closes.
+namespace linux
+
+/// How many past dictations the window lists.
+priv const MOST_SHOWN: u64 = 200
+
+pub fn open_window(app: str) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    be_window(app) catch { e => {
+        std.sys.Stdio.eprintln("ghost: no window: $e")
+        return 1
+    } }
+    0
+}
+
+/// Until the user closes it.
+priv fn be_window(app: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { x11.Error } {
+    let s = seat()
+    let brush = panel.Brush.new() catch {
+        std.Malformed { .. } | text.font.Error { .. } => fail .Broken("the font"),
+    }
+    let p = panel.Panel { version: if version(s) is .Some(v) { v.name() } else { "" }, login: starts_at_login() }
+    // With a mistake in the file nothing is written over it.
+    let broken = ""
+    p.taste = read_taste() catch { Mistake { what } => {
+        broken = "Ghost can't read your settings, so changes here don't count until that is fixed: $what"
+        ghost.Taste {}
+    } }
+    p.note = broken.clone()
+    if !desktop.is_running(app) { start(me(s), ["--hello"]) }
+    let w = window.Window.open(window.Options { title: "Ghost", app: app.clone(), width: panel.WIDTH, height: panel.HEIGHT })?
+    defer window.Window.close(move w)
+    let on = look.Canvas.sized(panel.WIDTH, panel.HEIGHT)
+    loop {
+        let wish = p.on(mut brush.letters, w.next()?)
+        match wish {
+            .Some(.Save) => {
+                if broken.is_empty() { write_taste(p.taste) catch { e => p.note = "Not kept: ${e.path}: ${e.kind}" } } else { p.note = broken.clone() }
+            },
+            .Some(.Search) => search(mut p, mut brush.letters),
+            .Some(.Copy(words)) => w.put_on_clipboard(words)?,
+            .Some(.Paste) => w.paste()?,
+            .Some(.Bury) => {
+                history.clear(folder()) catch { history.Error.Broken { what } => p.note = what.clone() }
+                search(mut p, mut brush.letters)
+            },
+            .Some(.Look) => {
+                p.note = "Looking ..."
+                p.draw(mut brush, mut on)
+                w.draw(on.pixels)?
+                p.note = renew_now(app, s) catch { Stuck { why } => if why.is_empty() { "Not updated." } else { why.clone() } }
+                p.stale = true
+            },
+            .Some(.ChangeKey) => {
+                p.note = change_key(app)
+                p.stale = true
+            },
+            .Some(.Login(wanted)) => start_at_login(wanted, me(s)) catch { e => p.note = "Not kept: ${e.path}: ${e.kind}" },
+            .Some(.Drag) => w.drag()?,
+            .Some(.Close) => return,
+            .None => {},
+        }
+        if p.stale && !w.has_more() {
+            p.key = noted_key(app)
+            p.draw(mut brush, mut on)
+            w.draw(on.pixels)?
+        }
+    }
+}
+
+/// The file that starts this Ghost.
+priv fn me(s: Seat) -> str needs { std.sys.Process } {
+    match s {
+        .AppImage(path) => path.clone(),
+        .Package => PROGRAM,
+        .Loose => std.sys.Process.self_path() catch { std.sys.IoError { .. } => NAME },
+    }
+}
+
+/// Starts a program that goes on without us.
+priv fn start(program: str, args: Vec<str>) needs { std.sys.Process, std.sys.Stdio } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) catch {
+        e => {
+            std.sys.Stdio.eprintln("can't start $program: ${e.kind}")
+            return
+        },
+    }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => {},
+        .Err(stays) => {
+            let std.sys.IoDetachError { child, error: _ } = move stays
+            std.sys.IoChild.abort(move child)
+        },
+    }
+}
+
+/// Opens the desktop's settings where the key is, for only the desktop can change it. Gives what to do there.
+priv fn change_key(app: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    if (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("KDE") {
+        start("systemsettings", ["kcm_keys"])
+        return "Look for Ghost in the list of shortcuts."
+    }
+    start("gnome-control-center", ["applications", app.clone()])
+    "In GNOME's settings, click Global Shortcuts."
+}
+
+priv fn search(mut p: panel.Panel, mut letters: look.Letters) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let found = history.find(folder(), p.searched(), MOST_SHOWN) catch { history.Error.Broken { what } => {
+        p.note = what.clone()
+        []
+    } }
+    let today = day(now())
+    let names: Map<str, str> = Map.new()
+    for said in found { if names.get_view(said.app).is_none() { names.insert(said.app.clone(), app_name(said.app)) } }
+    p.show(mut letters, [panel.Past { when: when(said.at, today, names.get_cloned(said.app) ?? ""), words: said.words.clone() } for said in found])
+}
+
+/// What people call an app: "Text Editor" for "org.gnome.TextEditor". The desktop has a file about each.
+priv fn app_name(app: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.path.join(std.sys.Env.var("HOME") ?? "/", ".local/share")
+    let folders = "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? home}:${std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"}"
+    if app.is_empty() || app.contains("/") { return app.clone() }
+    for folder in folders.split(":") {
+        for file in [app.clone(), std.text.lower(app)] {
+            let entry: Option<str> = try std.sys.Fs.read_text(std.path.join(folder, "applications/$file.desktop"))
+            for line in (entry ?? "").split("\n") { if line.starts_with("Name=") { return line.replace("Name=", "").trim().clone() } }
+        }
+    }
+    app.clone()
+}
+
+priv fn local(at: i64) -> std.time.DateTime needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: at * 1_000_000_000 }
+    std.time.local(t) catch { std.sys.IoError { .. } => std.time.at_offset(t, 0) }
+}
+
+priv fn day(at: i64) -> i64 needs { std.sys.Clock } { std.time.days_from_civil(local(at).date) }
+
+/// When and where, the way one would say it.
+priv fn when(at: i64, today: i64, app: str) -> str needs { std.sys.Clock } {
+    let t = local(at)
+    let hour = std.time.format_civil(t, "%H:%M")
+    let word = match today - std.time.days_from_civil(t.date) {
+        0 => "Today",
+        1 => "Yesterday",
+        2 | 3 | 4 | 5 | 6 => std.time.weekday_long(std.time.weekday(t.date)),
+        _ => std.time.format_civil(t, "%Y-%m-%d"),
+    }
+    if app.is_empty() { "$word $hour" } else { "$word $hour · $app" }
+}

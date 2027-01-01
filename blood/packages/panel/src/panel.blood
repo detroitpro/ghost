@@ -1,0 +1,504 @@
+/// Ghost's window without the window: what is where, and what a click or a key does. Pure, so a test can use it.
+namespace panel
+
+pub const WIDTH: u16 = 760
+pub const HEIGHT: u16 = 500
+
+@derive(Copy, Eq, Show)
+pub enum Page { Words, History, Switches }
+
+const PAGES: [Page; 3] = [.Words, .History, .Switches]
+
+/// Everything one can click, or reach with Tab.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    Page { page: Page }
+    Key
+    Close
+    /// A text field: one of the numbers below.
+    Field { field: u64 }
+    AddName
+    AddSnippet
+    Name { at: u64 }
+    Snippet { at: u64 }
+    DropName { at: u64 }
+    DropSnippet { at: u64 }
+    Said { at: u64 }
+    Keep { days: u32 }
+    Bury
+    Quiet
+    Login
+    Updates
+    Look
+}
+
+pub const TERM: u64 = 0
+pub const SOUNDS: u64 = 1
+pub const SAY: u64 = 2
+pub const WRITE: u64 = 3
+pub const SEARCH: u64 = 4
+
+/// What the window can't do itself.
+@derive(Eq, Show)
+pub enum Wish {
+    /// Keep `taste` as it is now.
+    Save
+    /// Look up what is in the search field and give it to `show`.
+    Search
+    Copy { words: str }
+    Paste
+    Bury
+    Look
+    ChangeKey
+    Login { on: bool }
+    Drag
+    Close
+}
+
+/// What someone writes into a field. The cursor stands before letter `at`.
+struct Field { letters: Vec<std.text.Char>, at: u64 }
+
+fn Field.text(f: Field) -> str {
+    let out = ""
+    for c in f.letters { out.push_char(c) }
+    out
+}
+
+priv fn Field.put(mut f: Field, c: std.text.Char) {
+    if f.letters.len() < 4000 && (try f.letters.insert(f.at, c)).is_ok() { f.at += 1 }
+}
+
+priv fn Field.press(mut f: Field, key: window.Key) {
+    match key {
+        .Left => f.at = std.num.max(f.at, 1) - 1,
+        .Right => f.at = std.num.min(f.at + 1, f.letters.len()),
+        .Home => f.at = 0,
+        .End => f.at = f.letters.len(),
+        .Back if f.at > 0 => {
+            f.at -= 1
+            let _ = f.letters.try_remove(f.at)
+        },
+        .Delete => { let _ = f.letters.try_remove(f.at) },
+        _ => {},
+    }
+}
+
+fn empty() -> Vec<Field> { [Field { letters: [], at: 0 } for _ in 0..5u64] }
+
+/// What stands before the cursor.
+fn Field.before(f: Field) -> str { Field { letters: f.letters.slice(0, f.at), at: 0 }.text() }
+
+/// A dictation as it is shown, broken into lines.
+struct Row { when: str, words: str, lines: Vec<str> }
+
+/// A dictation: when it was and where, in words, and what was said.
+pub struct Past { pub when: str, pub words: str }
+
+@derive(Copy)
+struct Point { x: f32, y: f32 }
+
+pub struct Panel {
+    pub page: Page = .Words
+    pub taste: ghost.Taste = ghost.Taste {}
+    /// The key to hold, such as "F9". Empty when nobody knows.
+    pub key: str = ""
+    pub version: str = ""
+    pub login: bool = false
+    /// Something to read at the bottom, until the next click.
+    pub note: str = ""
+    fields: Vec<Field> = empty()
+    past: Vec<Row> = []
+    focus: Option<Spot> = .None
+    /// Someone uses the keyboard to get around, so they have to see where they are.
+    by_key: bool = false
+    mouse: Option<Point> = .None
+    /// What Ghost looks at.
+    gaze: Point = Point { x: 400.0, y: 120.0 }
+    /// How far the page is rolled up.
+    up: f32 = 0.0
+    sure: bool = false
+    copied: Option<u64> = .None
+    /// The picture is not what it should be anymore.
+    pub stale: bool = true
+}
+
+pub fn Panel.searched(p: Panel) -> str { p.fields[SEARCH].text() }
+
+/// Takes what was found. The newest come first.
+pub fn Panel.show(mut p: Panel, mut letters: look.Letters, found: Vec<Past>) {
+    p.past = [Row { when: f.when.clone(), words: f.words.clone(), lines: letters.lines(f.words.replace("\n", " "), WORDS, RIGHT - LEFT) } for f in found]
+    p.copied = .None
+    p.roll(0.0)
+    p.stale = true
+}
+
+// ---- What is where ----
+
+const SIDE: f32 = 186.0
+const LEFT: f32 = 214.0
+const RIGHT: f32 = 730.0
+/// How high a row with a name or a short word is, and the letters in it.
+const ROW: f32 = 34.0
+const WORDS: f32 = 14.5
+/// Between what someone says and what gets written.
+const SECOND: f32 = 402.0
+const FOREVER: u32 = 36_500
+
+@derive(Copy)
+struct Place { spot: Spot, at: look.Box, rolls: bool }
+
+priv fn place(spot: Spot, left: f32, top: f32, width: f32, height: f32) -> Place { Place { spot, at: look.Box { left, top, width, height }, rolls: false } }
+
+/// The part of a page that rolls.
+fn Panel.view(p: Panel) -> look.Box {
+    let (top, bottom) = match p.page { .Words => (82.0f32, 486.0f32), .History => (130.0f32, 440.0f32), .Switches => (82.0f32, 440.0f32) }
+    look.Box { left: LEFT - 12.0, top, width: RIGHT - LEFT + 24.0, height: bottom - top }
+}
+
+/// Where the parts of the first page begin: the names, the fields for another, and the same for short words.
+@derive(Copy)
+struct Parts { names: f32, add_name: f32, snippets: f32, add_snippet: f32 }
+
+fn Panel.parts(p: Panel) -> Parts {
+    let names = 112.0 - p.up
+    let add_name = names + ROW * p.taste.dictionary.len().to_f32() + 9.0
+    let snippets = add_name + 80.0
+    Parts { names, add_name, snippets, add_snippet: snippets + ROW * p.taste.snippets.len().to_f32() + 9.0 }
+}
+
+priv fn Row.height(r: Row) -> f32 { 34.0 + 20.0 * std.num.max(r.lines.len(), 1).to_f32() }
+
+fn Panel.places(p: Panel) -> Vec<Place> {
+    let all = [place(.Page(PAGES[i]), 0.0, 158.0 + 34.0 * i.to_f32(), SIDE, 34.0) for i in 0..PAGES.len()]
+    if !p.key.is_empty() { all.push(place(.Key, 20.0, 444.0, SIDE - 32.0, 38.0)) }
+    let fixed = all.len()
+    match p.page {
+        .Words => {
+            let Parts { names, add_name, snippets, add_snippet } = p.parts()
+            for i in 0..p.taste.dictionary.len() {
+                all.push(place(.Name(i), LEFT, names + ROW * i.to_f32(), 480.0, ROW))
+                all.push(place(.DropName(i), RIGHT - 30.0, names + ROW * i.to_f32() + 2.0, 30.0, 30.0))
+            }
+            all.push(place(.Field(TERM), LEFT, add_name, 176.0, 36.0))
+            all.push(place(.Field(SOUNDS), SECOND, add_name, 242.0, 36.0))
+            all.push(place(.AddName, 656.0, add_name, 74.0, 36.0))
+            for i in 0..p.taste.snippets.len() {
+                all.push(place(.Snippet(i), LEFT, snippets + ROW * i.to_f32(), 480.0, ROW))
+                all.push(place(.DropSnippet(i), RIGHT - 30.0, snippets + ROW * i.to_f32() + 2.0, 30.0, 30.0))
+            }
+            all.push(place(.Field(SAY), LEFT, add_snippet, 176.0, 36.0))
+            all.push(place(.Field(WRITE), SECOND, add_snippet, 242.0, 36.0))
+            all.push(place(.AddSnippet, 656.0, add_snippet, 74.0, 36.0))
+        },
+        .History => {
+            let y = 134.0 - p.up
+            for i in 0..p.past.len() {
+                all.push(place(.Said(i), LEFT - 10.0, y, RIGHT - LEFT + 20.0, p.past[i].height()))
+                y += p.past[i].height()
+            }
+        },
+        .Switches => for i in 0..3u64 { all.push(place([Spot.Quiet, .Login, .Updates][i], LEFT - 10.0, 90.0 + 72.0 * i.to_f32(), RIGHT - LEFT + 20.0, 72.0)) },
+    }
+    for i in fixed..all.len() { all[i].rolls = true }
+    match p.page {
+        .Words => {},
+        .History => {
+            all.push(place(.Field(SEARCH), LEFT, 88.0, RIGHT - LEFT, 36.0))
+            all.push(place(.Keep(0), 272.0, 452.0, 78.0, 28.0))
+            all.push(place(.Keep(7), 358.0, 452.0, 60.0, 28.0))
+            all.push(place(.Keep(30), 426.0, 452.0, 66.0, 28.0))
+            all.push(place(.Keep(FOREVER), 500.0, 452.0, 66.0, 28.0))
+            if !p.past.is_empty() { all.push(place(.Bury, 596.0, 452.0, 134.0, 28.0)) }
+        },
+        .Switches => if !p.version.is_empty() { all.push(place(.Look, 640.0, 452.0, 90.0, 28.0)) },
+    }
+    all.push(place(.Close, 716.0, 10.0, 32.0, 32.0))
+    all
+}
+
+/// What the mouse is on.
+fn Panel.under(p: Panel) -> Option<Spot> { if p.mouse is .Some(m) { p.spot_at(m.x, m.y) } else { .None } }
+
+fn Panel.spot_at(p: Panel, x: f32, y: f32) -> Option<Spot> {
+    let found: Option<Spot> = .None
+    // What lies on top comes last.
+    for q in p.places() { if q.at.holds(x, y) && (!q.rolls || p.view().holds(x, y)) { found = .Some(q.spot) } }
+    found
+}
+
+/// What gets the next key.
+pub fn Panel.focused(p: Panel) -> Option<Spot> { p.focus }
+
+/// Where to click for this, if it can be seen.
+pub fn Panel.middle(p: Panel, spot: Spot) -> Option<(f32, f32)> {
+    for q in p.places() {
+        let (x, y) = (q.at.left + q.at.width / 2.0, q.at.top + q.at.height / 2.0)
+        if q.spot == spot && p.spot_at(x, y) == .Some(spot) { return .Some((x, y)) }
+    }
+    .None
+}
+
+/// Rolls the page by this much, as far as there is something.
+priv fn Panel.roll(mut p: Panel, by: f32) {
+    let long = match p.page {
+        .Words => p.parts().add_snippet + 46.0 + p.up,
+        .History => p.past.fold(138.0f32, { sum, r => sum + r.height() }),
+        .Switches => 0.0,
+    }
+    let view = p.view()
+    p.up = std.f32.clamp(p.up + by, 0.0, std.f32.max(long - view.top - view.height, 0.0))
+}
+
+/// Rolls so far that all of this can be seen.
+priv fn Panel.reveal(mut p: Panel, spot: Spot) {
+    let view = p.view()
+    for q in p.places() {
+        if q.spot != spot || !q.rolls { continue }
+        if q.at.top < view.top + 8.0 { p.roll(q.at.top - view.top - 8.0) }
+        let low = q.at.top + q.at.height + 8.0 - view.top - view.height
+        if low > 0.0 { p.roll(low) }
+        return
+    }
+}
+
+// ---- What happens ----
+
+/// Takes what happened in the window. Some of it the caller has to do.
+pub fn Panel.on(mut p: Panel, mut letters: look.Letters, input: window.Input) -> Option<Wish> {
+    match input {
+        .Draw => p.stale = true,
+        .Nothing => {},
+        .Close => return .Some(.Close),
+        .Leave => {
+            p.mouse = .None
+            p.stale = true
+        },
+        .Move { x, y } => {
+            let before = p.under()
+            p.mouse = .Some(Point { x, y })
+            // Ghost's eyes follow the mouse. Less than this nobody sees.
+            let far = std.f32.abs(x - p.gaze.x) + std.f32.abs(y - p.gaze.y)
+            if far > 5.0 || before != p.spot_at(x, y) {
+                p.gaze = Point { x, y }
+                p.stale = true
+            }
+        },
+        .Press { x, y } => {
+            p.by_key = false
+            p.stale = true
+            p.note = ""
+            let .Some(spot) = p.spot_at(x, y) else {
+                p.focus = .None
+                return .Some(.Drag)
+            }
+            p.focus = .Some(spot)
+            return p.use(spot)
+        },
+        .Wheel(down) => {
+            p.roll(if down { 48.0 } else { -48.0 })
+            p.stale = true
+        },
+        .Paste(text) => return p.write(mut letters, text),
+        .Stroke(stroke) => {
+            p.stale = true
+            return p.stroke(mut letters, stroke)
+        },
+    }
+    .None
+}
+
+priv fn Panel.stroke(mut p: Panel, mut letters: look.Letters, stroke: window.Stroke) -> Option<Wish> {
+    let field: Option<u64> = match p.focus { .Some(.Field(n)) => .Some(n), _ => .None }
+    match stroke {
+        .Key(.Escape) => return .Some(.Close),
+        .Key(.Tab) => p.step(1),
+        .Key(.BackTab) => p.step(p.places().len() - 1),
+        .Key(.Enter) => match p.focus {
+            .Some(.Field(n)) if n < SAY => return p.use(.AddName),
+            .Some(.Field(n)) if n < SEARCH => return p.use(.AddSnippet),
+            .Some(spot) => return p.use(spot),
+            .None => {},
+        },
+        .Key(.Up) => p.roll(-48.0),
+        .Key(.Down) => p.roll(48.0),
+        .Key(key) => if field is .Some(n) {
+            p.fields[n].press(key)
+            return p.wrote(mut letters, n)
+        },
+        .Letter(letter) => match (field, p.focus) {
+            (.Some(_), _) => {
+                let text = ""
+                text.push_char(letter)
+                return p.write(mut letters, text)
+            },
+            (.None, .Some(spot)) if letter == ' ' => return p.use(spot),
+            // Whoever just starts to write on this page is looking for something.
+            (.None, _) if p.page == .History => {
+                p.focus = .Some(.Field(SEARCH))
+                let text = ""
+                text.push_char(letter)
+                return p.write(mut letters, text)
+            },
+            _ => {},
+        },
+        .Control(letter) => match letter {
+            'v' if field.is_some() => return .Some(.Paste),
+            'c' => if field is .Some(n) && !p.fields[n].letters.is_empty() { return .Some(.Copy(p.fields[n].text())) },
+            'w' | 'q' => return .Some(.Close),
+            'f' => {
+                let wish = p.use(.Page(.History))
+                p.focus = .Some(.Field(SEARCH))
+                return wish
+            },
+            _ => {},
+        },
+        .Nothing => {},
+    }
+    .None
+}
+
+/// To the next thing one can use, or around to the one before.
+priv fn Panel.step(mut p: Panel, by: u64) {
+    let all = p.places()
+    let at: Option<u64> = match p.focus { .Some(spot) => all.find_index({ q => q.spot == spot }), .None => .None }
+    let next = all[match at { .Some(i) => (i + by) % all.len(), .None => if by == 1 { 0 } else { all.len() - 1 } }].spot
+    p.focus = .Some(next)
+    p.by_key = true
+    p.sure = false
+    p.reveal(next)
+}
+
+/// Puts text where the cursor is.
+priv fn Panel.write(mut p: Panel, mut letters: look.Letters, text: str) -> Option<Wish> {
+    let .Some(.Field(n)) = p.focus else { return .None }
+    p.stale = true
+    let clean = text.replace("\r", "").replace("\t", " ")
+    for c in (if n == WRITE { clean } else { clean.replace("\n", " ") }).chars() {
+        if c >= 32 || c == '\n' { p.fields[n].put(c) }
+    }
+    p.wrote(mut letters, n)
+}
+
+/// After something changed in a field: Ghost looks at it.
+priv fn Panel.wrote(mut p: Panel, mut letters: look.Letters, n: u64) -> Option<Wish> {
+    p.reveal(.Field(n))
+    for q in p.places() {
+        if q.spot == .Field(n) {
+            p.gaze = Point { x: q.at.left + std.f32.min(letters.width(p.fields[n].before(), WORDS) + 12.0, q.at.width), y: q.at.top + 18.0 }
+        }
+    }
+    if n == SEARCH { .Some(.Search) } else { .None }
+}
+
+priv fn Panel.taken(mut p: Panel, n: u64) -> str {
+    let text = p.fields[n].text().trim().clone()
+    p.fields[n] = Field { letters: [], at: 0 }
+    text
+}
+
+priv fn Panel.fill(mut p: Panel, n: u64, text: str) {
+    let letters = [c for c in text.chars()]
+    p.fields[n] = Field { at: letters.len(), letters }
+}
+
+/// A click, or Enter.
+priv fn Panel.use(mut p: Panel, spot: Spot) -> Option<Wish> {
+    let sure = p.sure
+    p.sure = false
+    match spot {
+        .Page(page) => {
+            p.page = page
+            p.up = 0.0
+            p.copied = .None
+            if page == .History { return .Some(.Search) }
+        },
+        .Key => return .Some(.ChangeKey),
+        .Close => return .Some(.Close),
+        .Field(n) => p.fields[n].at = p.fields[n].letters.len(),
+        .AddName => {
+            if p.fields[TERM].text().trim().is_empty() {
+                p.focus = .Some(.Field(TERM))
+                return .None
+            }
+            let term = p.taken(TERM)
+            let sounds_like = [s.trim().clone() for s in p.taken(SOUNDS).split(",") if !s.trim().is_empty()]
+            p.taste.dictionary.retain({ t => std.text.lower(t.term) != std.text.lower(term) })
+            p.taste.dictionary.push(ghost.Term { term, sounds_like })
+            return p.added(TERM)
+        },
+        .AddSnippet => {
+            for n in [SAY, WRITE] {
+                if p.fields[n].text().trim().is_empty() {
+                    p.focus = .Some(.Field(n))
+                    return .None
+                }
+            }
+            let (say, write) = (p.taken(SAY), p.taken(WRITE))
+            p.taste.snippets.retain({ s => std.text.lower(s.say) != std.text.lower(say) })
+            p.taste.snippets.push(ghost.Snippet { say, write })
+            return p.added(SAY)
+        },
+        // Back into the fields, to change it. Adding it again puts it in place of the old one.
+        .Name(i) => {
+            let t = p.taste.dictionary[i]
+            let sounds = ""
+            for s in t.sounds_like { sounds.push(if sounds.is_empty() { s.clone() } else { ", $s" }) }
+            p.fill(TERM, t.term)
+            p.fill(SOUNDS, sounds)
+            p.go_to(SOUNDS)
+        },
+        .Snippet(i) => {
+            let s = p.taste.snippets[i]
+            p.fill(SAY, s.say)
+            p.fill(WRITE, s.write)
+            p.go_to(WRITE)
+        },
+        .DropName(i) => {
+            let _ = p.taste.dictionary.try_remove(i)
+            p.roll(0.0)
+            return .Some(.Save)
+        },
+        .DropSnippet(i) => {
+            let _ = p.taste.snippets.try_remove(i)
+            p.roll(0.0)
+            return .Some(.Save)
+        },
+        .Said(i) => {
+            p.copied = .Some(i)
+            return .Some(.Copy(p.past[i].words.clone()))
+        },
+        .Keep(days) => {
+            p.taste.history_days = days
+            return .Some(.Save)
+        },
+        .Bury => {
+            if sure { return .Some(.Bury) }
+            p.sure = true
+        },
+        .Quiet => {
+            p.taste.quiet = !p.taste.quiet
+            return .Some(.Save)
+        },
+        .Login => {
+            p.login = !p.login
+            return .Some(.Login(p.login))
+        },
+        .Updates => {
+            p.taste.updates = !p.taste.updates
+            return .Some(.Save)
+        },
+        .Look => return .Some(.Look),
+    }
+    .None
+}
+
+priv fn Panel.go_to(mut p: Panel, field: u64) {
+    p.focus = .Some(.Field(field))
+    p.reveal(.Field(field))
+}
+
+/// One more in a list. Its fields are empty again, ready for the next.
+priv fn Panel.added(mut p: Panel, field: u64) -> Option<Wish> {
+    p.go_to(field)
+    .Some(.Save)
+}

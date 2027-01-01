@@ -1,0 +1,6 @@
+/// An ordinary window that hands over keys, clicks and pasted text, and takes a picture. For any program.
+Package {
+    name: "window"
+    caps: [.Env, .Fs, .Net]
+    deps: [Dep { name: "x11", caps: [.Env, .Fs, .Net] }]
+}

@@ -6,21 +6,32 @@ pub fn taste_file() -> str needs { std.sys.Env } {
     std.path.join(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "/", ".config"), "ghost/taste.json")
 }
 
+/// A file with something in it that Ghost doesn't understand.
+pub struct Mistake { pub what: str }
+
 /// Read each time, so a change counts from the next dictation on. A file with a mistake in it is told about and not used.
 pub fn taste() -> ghost.Taste needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    read_taste() catch { Mistake { what } => {
+        std.sys.Stdio.eprintln(what)
+        ghost.Taste {}
+    } }
+}
+
+pub fn read_taste() -> ghost.Taste needs { std.sys.Env, std.sys.Fs } fails { Mistake } {
     let path = taste_file()
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { kind: .NotFound, .. } => return ghost.Taste {},
-        std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("can't read $path: $kind")
-            return ghost.Taste {}
-        },
+        std.sys.IoError { kind, .. } => fail Mistake { what: "can't read $path: $kind" },
         std.Malformed { .. } => "not text",
     }
-    std.json.decode<ghost.Taste>(text) catch { bad => {
-        std.sys.Stdio.eprintln("a mistake in $path: ${bad.format()}")
-        ghost.Taste {}
-    } }
+    std.json.decode<ghost.Taste>(text) catch { bad => fail Mistake { what: "a mistake in $path: ${bad.format()}" } }
+}
+
+/// Writes into the file that is there, which may be a link to somewhere else. A new one is for this user alone.
+pub fn write_taste(t: ghost.Taste) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let path = taste_file()
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, "${std.json.encode_pretty(t)}\n")?
 }
 
 pub layer TasteFile: ghost.Tastes needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { fn now() -> ghost.Taste { taste() } }

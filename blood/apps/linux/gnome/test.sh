@@ -3,20 +3,22 @@
 # must arrive. Needs gnome-shell, Xwayland, gnome-keyring, PipeWire and python3-gi with GTK 4, and the models that
 # apps/read_try/test.sh downloads. A stand-in answers for the desktop's portal. With `real` it is GNOME's own, and
 # Ghost starts by way of ../try.sh.
-# With `measure` it prints the numbers for docs/numbers.md.
-# Usage: blood/apps/linux/gnome/test.sh [real|measure] [KEEP_DIR]
+# With `measure` it prints the numbers for docs/numbers.md. With `window` it uses Ghost's own window.
+# With GHOST=FILE it tests that program and builds none.
+# Usage: blood/apps/linux/gnome/test.sh [real|measure|window] [KEEP_DIR]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
 models=${XDG_CACHE_HOME:-$HOME/.cache}/ghost/blood
 script=session.py portal='python3 "$here/portal.py" &'
 if [[ ${1:-} == real ]]; then script=real_portal.py portal=''; shift; fi
-if [[ ${1:-} == measure ]]; then script=measure.py; shift; fi
+if [[ ${1:-} == measure || ${1:-} == window ]]; then script=$1.py; shift; fi
 work=${1:-$(mktemp -d)}
 # On a real computer both folders are there before Ghost is.
 mkdir -p "$work"/home/.local/share/{gnome-shell/extensions,applications} && work=$(cd "$work" && pwd)
 [[ $# -gt 0 ]] || trap 'rm -rf "$work"' EXIT
-(cd "$root/blood" && blood build --release linux.main -o "$work/ghost")
+if [[ -n ${GHOST:-} ]]; then cp "$GHOST" "$work/ghost"
+else (cd "$root/blood" && blood build --release linux.main -o "$work/ghost"); fi
 cp -r "$here/../gnome-helper/ghost@heyghost.app" "$work/home/.local/share/gnome-shell/extensions/"
 export root here
 export SETTINGS="[org/gnome/shell]
@@ -24,6 +26,8 @@ enabled-extensions=['ghost@heyghost.app']
 welcome-dialog-last-shown-version='999'
 [org/gnome/desktop/interface]
 toolkit-accessibility=true
+[org/gnome/desktop/input-sources]
+sources=[('xkb','us'),('xkb','ru'),('xkb','ua')]
 [org/gnome/settings-daemon/plugins/media-keys]
 custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/mine/']
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/mine]

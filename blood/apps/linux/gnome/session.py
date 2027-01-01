@@ -10,7 +10,6 @@ from stage import (
     RED,
     SAID,
     below_cursor,
-    call,
     check,
     done,
     ended,
@@ -19,17 +18,13 @@ from stage import (
     helper,
     log,
     paste,
+    portal,
     said,
     start,
     tell_fields,
     texts,
     until,
 )
-
-
-def portal(method, *args):
-    where = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "dev.ghost.Test")
-    return call(*where, method, *args)[0]
 
 
 def typing():

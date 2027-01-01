@@ -145,6 +145,8 @@ priv fn run(o: Options, said: Vec<str>) -> u8
     let s = seat()
     move_in(s)
     if o.at_login && !is_known() { return 0 }
+    // Up to 2027.1.0 a Ghost that the guide had started went on with this after an update, and never said that it was ready.
+    let guide = if o.hello { "" } else { o.guide.clone() }
     let new_name = just_renewed(s)
     remember("known")
     let tongue = taste().tongue
@@ -153,7 +155,7 @@ priv fn run(o: Options, said: Vec<str>) -> u8
     let pause: i64 = SECOND
     loop {
         let begin = std.sys.Clock.now()
-        let why = serve(o, said, new_name, m, tongue, v) catch { e => e }
+        let why = serve(Options { guide: guide.clone(), ..o.clone() }, said, new_name, m, tongue, v) catch { e => e }
         new_name = ""
         // The longer it doesn't work, the less often we try. After a good minute it's a new problem.
         pause = if std.sys.Clock.now() - begin > 60_000 * MS { SECOND } else { std.num.min(pause * 2, 30 * SECOND) }

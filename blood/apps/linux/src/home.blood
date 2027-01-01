@@ -97,7 +97,7 @@ pub fn just_renewed(s: Seat) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Std
     let .Some(v) = version(s) else { return "" }
     let before: Option<str> = try std.sys.Fs.read_text(mark("version"))
     // Versions before this one wrote nothing down.
-    let other = if before is .Some(old) { old.trim() != v.name() } else { is_known() }
+    let other = if before is .Some(old) { old.trim() != v.name() } else { is_guided() }
     put(mark("version"), "${v.name()}\n") catch { e => std.sys.Stdio.eprintln("can't write ${e.path}: ${e.kind}") }
     if other { v.name() } else { "" }
 }

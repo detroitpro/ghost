@@ -67,8 +67,13 @@ for name in ("known", "guided"):
     mark.write_text("yes\n")
 taste.parent.mkdir(parents=True, exist_ok=True)
 taste.write_text('{"updates": false}')
-ghost = subprocess.Popen([program, "--app", "blood-ghost"], stderr=log)
+# As 2027.1.0 starts again after an update when the guide had started it.
+old = [program, "--app", "blood-ghost", "--guide", "x11:1", "--hello"]
+ghost = subprocess.Popen(old, stderr=log)
 check("Ghost says which version it is", until(lambda: runs() == "2026.12.20", 15), runs())
+
+asked = until(lambda: any(line.startswith("typing") for line in portal("Seen")), 5)
+check("it doesn't wait for a guide that is long over", asked, portal("Seen"))
 
 window = open_window()
 click(*SWITCHES)

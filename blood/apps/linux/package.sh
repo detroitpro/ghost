@@ -87,5 +87,12 @@ Homepage: https://github.com/detroitpro/ghost
 Description: Hold a key, talk, and the words are at your cursor
  Ghost turns speech into text on this computer. What you say never leaves it.
 CONTROL
+# Up to 2026.12.17 the login entry had another name. Debian keeps such a file for ever, and Ghost would start twice.
+cat >"$work/DEBIAN/postinst" <<'POSTINST'
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then rm -f /etc/xdg/autostart/heka-ghost-desktop.desktop; fi
+POSTINST
+chmod 755 "$work/DEBIAN/postinst"
 # The models hardly get smaller, however hard one tries, so it may be quick.
 dpkg-deb --root-owner-group -Zzstd -z12 --build "$work" "$out/${name}_${version}_amd64.deb"

@@ -33,7 +33,7 @@ Shell runs only JavaScript.
 
 ## Work on it
 
-Blood's version is pinned in `workspace.blood`. `blood toolchain install 0.0.28` gets it. It needs Clang 16
+Blood's version is pinned in `workspace.blood`. `blood toolchain install 0.0.30` gets it. It needs Clang 16
 or newer.
 
 ```sh

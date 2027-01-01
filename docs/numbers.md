@@ -14,7 +14,7 @@ i5-11600K from 2021, without using a graphics card.
 | **47 MB, everything included** | program 6.9 MB, speech model 38.3 MB, voice detector 2.2 MB | 2.5 GB (72 MB installed, 2.4 GB for the speech model): **50 times less** |
 | **One download of 39 MB, and it works** | 38.5 MB for Debian and Ubuntu, 39.3 MB as an AppImage; the package has the speech model in it and needs only the C library (glibc 2.38: Ubuntu 24.04 and 26.04, Debian 13) | 82 MB, then 2.4 GB for the speech model |
 | **Nothing runs until you press the key** | 0.0% of one core: 1.5 milliseconds of processor time in 45 seconds, microphone closed | not measured |
-| **Your voice never leaves your computer** | the program connects to no other computer. Once a day it has `curl` ask GitHub for the number of the newest version, with nothing about you in the question, and you can turn that off. The speech model couldn't connect even if it wanted to: its package has no network access (`caps`). The microphone's package does, because a socket on this computer counts as one | the same promise |
+| **Your voice never leaves your computer** | the program connects to no other computer. Once a day, and when its window opens, it has `curl` ask GitHub for the number of the newest version, with nothing about you in the question, and you can turn that off. The speech model couldn't connect even if it wanted to: its package has no network access (`caps`). The microphone's package does, because a socket on this computer counts as one | the same promise |
 | **Ready in a second** | 0.9 to 1.0 s from starting the program to the key working, model loaded | not measured |
 
 ## The rest

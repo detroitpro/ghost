@@ -10,6 +10,7 @@
 //   password field.
 // - CommitText(generation, text): validates sender, unlocked/non-overview shell, matching generation,
 //   unchanged focus, and non-sensitive field, then commits UTF-8 text via Main.inputMethod.commit().
+// - IsCurrent(): whether this is still the code on the disk. After an update it isn't until the next login.
 // - CancelDictation(generation): invalidates the caller's active dictation generation.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -39,10 +40,24 @@ const IBUS_PIN = 9;
 const IBUS_PRIVATE = 2048; // 1 << 11 (mapped from Clutter.SENSITIVE_DATA)
 const IBUS_HIDDEN_TEXT = 4096; // 1 << 12 (mapped from Clutter.HIDDEN_TEXT)
 
+// The code as it was when GNOME loaded it.
+const HERE = Gio.File.new_for_uri(import.meta.url);
+const code = () => {
+    try {
+        return new TextDecoder().decode(HERE.load_contents(null)[1]);
+    } catch {
+        return null;
+    }
+};
+const LOADED = code();
+
 const IFACE = `<node>
   <interface name="${NAME}">
     <method name="Where">
       <arg type="s" direction="out" name="json"/>
+    </method>
+    <method name="IsCurrent">
+      <arg type="b" direction="out" name="current"/>
     </method>
     <method name="BeginDictation">
       <arg type="s" direction="out" name="json"/>
@@ -257,6 +272,10 @@ export default class GhostDesktop extends Extension {
             window: w?.get_id() ?? null,
             workspace: global.workspace_manager.get_active_workspace_index(),
         });
+    }
+
+    IsCurrent() {
+        return code() === LOADED;
     }
 
     BeginDictationAsync(_params, invocation) {

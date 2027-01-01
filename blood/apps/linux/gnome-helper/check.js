@@ -266,6 +266,12 @@ check(
 );
 global.overview.visible = false;
 
+// After an update the file is another one, and this is still the old code.
+check(await call(Gio.DBus.session, 'IsCurrent', null) === true, 'It should be the code on the disk');
+const file = Gio.File.new_for_uri(import.meta.url).get_parent().resolve_relative_path('ghost@heyghost.app/extension.js');
+file.replace_contents(new TextEncoder().encode('// newer'), null, false, Gio.FileCreateFlags.NONE, null);
+check(await call(Gio.DBus.session, 'IsCurrent', null) === false, 'It should notice that the file is newer');
+
 // 8. Clean disable releases all signals.
 other.close_sync(null);
 extension.disable();

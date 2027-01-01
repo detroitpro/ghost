@@ -13,6 +13,8 @@ pub enum Do {
         app: str,
         @cli.Command(help: "Show the guide for the first time, again")
         guide: bool,
+        @cli.Command(help: "Say that this is a new version, and when it listens. For the window that got it")
+        renewed: bool,
     }
     /// Listen for another language from now on: `blood-ghost learn de`. Without one it says which there are.
     Learn {
@@ -70,7 +72,7 @@ pub struct Options {
 
 /// Dictation after dictation, until the desktop goes away or takes the key back. Says why it stopped. When a new
 /// version is in place, it goes on as that one and never comes back.
-priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, tongue: str, v: tinyasr.Vad) -> desktop.Refusal
+priv fn serve(o: Options, said: Vec<str>, new_name: str, m: tinyasr.Model, tongue: str, v: tinyasr.Vad) -> desktop.Refusal
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { desktop.Refusal } {
     let lines = std.sync.Shared.new_mutex<desktop.Lines>(desktop.Lines.open(o.app)?)
@@ -82,7 +84,7 @@ priv fn serve(o: Options, said: Vec<str>, m: tinyasr.Model, tongue: str, v: tiny
     let s = seat()
     scope {
         let key = fork { watch_key(o.app, o.key, o.guide, w)? }
-        let escape = fork { watch_escape(o.app, o.hello, o.guide, lines, w) }
+        let escape = fork { watch_escape(o.app, o.hello, new_name, o.guide, lines, w) }
         let ear = fork { listen_to(o.microphone, w) }
         let reader = fork { read(m, v, tongue, w) }
         let glancer = fork { glance(m, w) }
@@ -129,7 +131,8 @@ priv const SECOND: i64 = 1_000_000_000
 priv fn start_again(s: Seat, said: Vec<str>) needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Stdio } {
     let path = me(s)
     let words: Vec<str> = [path.clone()]
-    words.append_move(said.clone())
+    // Whoever was started by the guide is on their own by now.
+    for i in 0..said.len() { if said[i] != "--guide" && (i == 0 || said[i - 1] != "--guide") { words.push(said[i].clone()) } }
     // Whoever just updated, or chose another language, wants to see that it worked.
     if !words.contains("--hello") { words.push("--hello") }
     std.sys.exec_replace(path, words, std.sys.Env.snapshot()) catch { e => std.sys.Stdio.eprintln("ghost: can't start the new version: $e") }
@@ -142,6 +145,9 @@ priv fn run(o: Options, said: Vec<str>) -> u8
     let s = seat()
     move_in(s)
     if o.at_login && !is_known() { return 0 }
+    // Up to 2027.1.0 a Ghost that the guide had started went on with this after an update, and never said that it was ready.
+    let guide = if o.hello { "" } else { o.guide.clone() }
+    let new_name = just_renewed(s)
     remember("known")
     let tongue = taste().tongue
     let m = model(s, tongue, o.model)?
@@ -149,7 +155,8 @@ priv fn run(o: Options, said: Vec<str>) -> u8
     let pause: i64 = SECOND
     loop {
         let begin = std.sys.Clock.now()
-        let why = serve(o, said, m, tongue, v) catch { e => e }
+        let why = serve(Options { guide: guide.clone(), ..o.clone() }, said, new_name, m, tongue, v) catch { e => e }
+        new_name = ""
         // The longer it doesn't work, the less often we try. After a good minute it's a new problem.
         pause = if std.sys.Clock.now() - begin > 60_000 * MS { SECOND } else { std.num.min(pause * 2, 30 * SECOND) }
         match why {
@@ -186,11 +193,11 @@ pub fn main() -> u8 {
                         // The very first start belongs to the guide, if there is a screen for it. It starts the Ghost that listens.
                         if said.is_empty() && !is_known() {
                             move_in(seat())
-                            if open_window(options.app, true) == 0 { return 0 }
+                            if open_window(options.app, .Guide) == 0 { return 0 }
                         }
                         run(options, said)?
                     },
-                    .Window { app, guide } => open_window(app, guide),
+                    .Window { app, guide, renewed } => open_window(app, if guide { .Guide } else if renewed { .Renewed } else { .Wanted }),
                     .Learn { tongue, app, only_fetch } => learn(tongue, app, only_fetch)?,
                     .History { words, most, clear } => {
                         if clear { forget_all()? } else { look_up(spaced(words), most)? }

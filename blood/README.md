@@ -55,6 +55,7 @@ apps/linux/gnome-helper/check.sh         # the helper inside GNOME, with stand-i
 apps/linux/gnome/test.sh                # dictates into real windows, in a GNOME session nobody sees
 apps/linux/gnome/test.sh window         # clicks and types in Ghost's own window there
 apps/linux/gnome/test.sh guide          # goes through the guide for the first time, with GNOME's own questions
+apps/linux/gnome/test.sh update         # gets a new version by way of the window, from a made-up GitHub
 apps/linux/gnome/test.sh real           # the same with GNOME's own portal, and clicks through its questions
 apps/read_try/test.sh                   # reads a recording; gets the models (35 MB) the first time
 m=~/.cache/ghost/blood; blood run --release hear.main -- $m/en-ru-uk.tzf $m/silero_vad.onnx 10    # say something
@@ -94,8 +95,9 @@ in the file.
 ## New versions
 
 Once a day Ghost asks GitHub for the newest version. When there is one, a notification says so, and a click on it updates Ghost and
-starts it again, never in the middle of a dictation. After "Later" it asks again in a week. `blood-ghost update` does the same at once, and
-`"updates": false` in `taste.json` stops it from looking on its own.
+starts it again, never in the middle of a dictation. After "Later" it asks again in a week. Its window looks when it opens, and under
+Switches it says what there is, what comes next, and at the end which version runs. `blood-ghost update` does it at once, and
+`"updates": false` in `taste.json` stops both from looking on their own.
 
 - **Getting it** is left to `curl`, or `wget` where there is no `curl`. They ask for one file and send nothing about the computer or its user.
 - **Nothing is installed without a good signature.** It covers the file, its name and its version, so an old Ghost can't pass for a new

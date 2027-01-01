@@ -157,3 +157,33 @@ test "whatever someone does, the fields and lists stay whole" (seed: u64, mut t:
         for s in p.taste.snippets { assert !s.say.trim().is_empty() && !s.write.trim().is_empty() }
     }
 }
+
+test "a new version is looked for with one click and taken with another, and the line says what happens" {
+    let l = look.Letters.new()?
+    let p = panel.Panel { version: "2027.1.0" }
+    let _ = click(mut p, mut l, .Page(.Switches))
+    assert click(mut p, mut l, .Look) == .Some(.Look) && p.is_busy() && click(mut p, mut l, .Look) == .None
+    p.now(.Newest)
+    assert click(mut p, mut l, .Look) == .Some(.Look)
+    p.now(.Here("2027.1.1"))
+    assert p.fresh_words().1.contains("password")
+    assert click(mut p, mut l, .Look) == .Some(.Take) && p.fresh == .Coming("2027.1.1") && click(mut p, mut l, .Look) == .None
+    p.now(.Stuck)
+    assert click(mut p, mut l, .Look) == .Some(.Look)
+    // One that was built from the source can't.
+    p.version = ""
+    assert p.middle(.Look).is_none()
+}
+
+test "every word about new versions fits in its line" {
+    let l = look.Letters.new()?
+    for asks_password in [true, false] {
+        for login_again in [true, false] {
+            for fresh in [panel.Fresh.Unknown, .Looking, .Newest, .Here("2027.12.30"), .Coming("2027.12.30"), .Moving("2027.12.30"), .Waking, .Awake, .Silent, .Stuck] {
+                let (title, more) = panel.Panel { version: "2027.12.30", fresh: fresh.clone(), asks_password, login_again }.fresh_words()
+                assert l.width(title, 15.0) < 450.0 && l.width(more, 13.0) < 450.0
+            }
+        }
+    }
+    assert l.width("It asks GitHub daily and when this window opens, never about you.", 13.0) < 450.0
+}

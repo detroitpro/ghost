@@ -5,23 +5,52 @@ namespace linux
 /// How many past dictations the window lists.
 priv const MOST_SHOWN: u64 = 200
 
-pub fn open_window(app: str, guide: bool) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
-    be_window(app, guide) catch { e => {
-        std.sys.Stdio.eprintln("ghost: no window: $e")
-        return 1
-    } }
-    0
+/// Why the window opens.
+@derive(Copy, Eq, Show)
+pub enum Opening {
+    /// Someone wants to see it, such as from the menu.
+    Wanted
+    /// For the guide.
+    Guide
+    /// It is the window of a new version, and takes the place of the one that got it.
+    Renewed
 }
 
-/// Until the user closes it.
-priv fn be_window(app: str, guide: bool)
+pub fn open_window(app: str, why: Opening) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let s = seat()
+    let errands: std.sync.Channel<Errand> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move errands)
+    let back: std.sync.Channel<Back> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move back)
+    scope {
+        let runner = fork { run_errands(app, s, errands, back) }
+        let code: u8 = 0
+        let looks = be_window(app, why, errands, back) catch { e => {
+            std.sys.Stdio.eprintln("ghost: no window: $e")
+            code = 1
+            false
+        } }
+        // Nobody waits for that answer any more.
+        if looks {
+            clear(workshop(.Window))
+            std.sys.Process.exit(0)
+        }
+        errands.close()
+        std.tasks.Task.join_ok(move runner)
+        code
+    }
+}
+
+/// Until the user closes it. True when it was still looking for a new version.
+priv fn be_window(app: str, opening: Opening, errands: std.sync.Channel<Errand>, back: std.sync.Channel<Back>) -> bool
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { x11.Error } {
     let s = seat()
     let brush = panel.Brush.new() catch {
         std.Malformed { .. } | text.font.Error { .. } => fail .Broken("the font"),
     }
-    let p = panel.Panel { version: if version(s) is .Some(v) { v.name() } else { "" }, login: starts_at_login(), tongues: offered(s) }
+    let p = panel.Panel { version: if version(s) is .Some(v) { v.name() } else { "" }, login: starts_at_login(), tongues: offered(s), asks_password: s is .Package,
+        login_again: needs_login() }
     // With a mistake in the file nothing is written over it.
     let broken = ""
     p.taste = read_taste() catch { Mistake { what } => {
@@ -30,18 +59,30 @@ priv fn be_window(app: str, guide: bool)
     } }
     p.note = broken.clone()
     let runs = desktop.is_running(app)
-    if guide || (!runs && !is_guided()) {
+    if opening is .Guide || (!runs && !is_guided() && !(opening is .Renewed)) {
         p.gnome = on_gnome()
         p.helper = helper_waits()
         p.turn(.Alive)
-    } else if !runs { start(me(s), ["--app", app.clone(), "--hello"]) }
-    let asked = Asked {}
+    } else if opening is .Renewed {
+        p.page = .Switches
+        p.now(.Waking)
+    } else {
+        if !runs { start(me(s), ["--app", app.clone(), "--hello"]) }
+        if p.taste.updates && !p.version.is_empty() {
+            p.now(.Looking)
+            let _ = errands.send(.Look)
+        }
+    }
+    // Who didn't ask needn't hear that it didn't work, such as without the internet.
+    let curious = false
+    let offer: Option<update.Offer> = .None
+    let asked = Asked { since: std.sys.Clock.now() }
     let w = window.Window.open(window.Options { title: "Ghost", app: app.clone(), width: panel.WIDTH, height: panel.HEIGHT })?
     defer window.Window.close(move w)
     let on = look.Canvas.sized(panel.WIDTH, panel.HEIGHT)
     let begin = std.sys.Clock.now()
     loop {
-        let moves = p.is_guide() || !p.fetching.is_empty()
+        let moves = p.is_guide() || !p.fetching.is_empty() || p.is_busy()
         if moves {
             std.sys.Clock.sleep(std.time.Duration { ns: 40_000_000 })
             w.glance()?
@@ -49,6 +90,35 @@ priv fn be_window(app: str, guide: bool)
             p.stale = p.stale || p.moves()
             p.pressed(w.take_shortcut())
             if p.waiting { asked.look(mut p, app) }
+        }
+        if p.fresh is .Waking && asked.may_look() {
+            let now = version_of(app)
+            // The old one answers for as long as someone dictates.
+            if !now.is_empty() { asked.since = asked.looked }
+            if now == p.version { p.now(.Awake) } else if asked.looked - asked.since > 30_000 * MS { p.now(.Silent) }
+        }
+        if back.try_recv() is .Ok(how) {
+            match how {
+                .Nothing => p.now(.Newest),
+                .Found(new) => {
+                    p.now(.Here(new.version.name()))
+                    offer = .Some(new.clone())
+                },
+                .Moving => if offer is .Some(new) { p.now(.Moving(new.version.name())) },
+                .InPlace => {
+                    // This window is the old version, too.
+                    start(me(s), ["window", "--app", app.clone(), "--renewed"])
+                    return false
+                },
+                .Declined => if offer is .Some(new) {
+                    p.now(.Here(new.version.name()))
+                    p.note = "Not installed. Ghost stays as it is until you want the new one."
+                },
+                .Stuck(why) => {
+                    p.now(if curious { .Stuck } else { .Unknown })
+                    if curious { p.note = why.clone() }
+                },
+            }
         }
         if !p.fetching.is_empty() {
             match fetched(s, p.fetching) {
@@ -83,11 +153,12 @@ priv fn be_window(app: str, guide: bool)
                 search(mut p, mut brush.letters)
             },
             .Some(.Look) => {
-                p.note = "Looking ..."
-                p.draw(mut brush, mut on)
-                w.draw(on.pixels)?
-                p.note = renew_now(app, s) catch { Stuck { why } => if why.is_empty() { "Not updated." } else { why.clone() } }
-                p.stale = true
+                curious = true
+                let _ = errands.send(.Look)
+            },
+            .Some(.Take) => if offer is .Some(new) {
+                curious = true
+                let _ = errands.send(.Take(new.clone()))
             },
             .Some(.ChangeKey) => {
                 p.note = change_key(app)
@@ -115,7 +186,7 @@ priv fn be_window(app: str, guide: bool)
             .Some(.Close) => {
                 // Whoever got this far has seen it all.
                 if p.page is .Talk | .Home { remember("guided") }
-                return
+                return p.fresh is .Looking
             },
             .None => {},
         }
@@ -131,10 +202,17 @@ priv fn be_window(app: str, guide: bool)
 @derive(Copy)
 priv struct Asked { since: u64 = 0, looked: u64 = 0, ran: bool = false }
 
-priv fn Asked.look(mut a: Asked, mut p: panel.Panel, app: str) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+/// Whether it is time to look again.
+priv fn Asked.may_look(mut a: Asked) -> bool needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
-    if now - a.looked < 300 * MS { return }
-    a.looked = now
+    let may = now - a.looked >= 300 * MS
+    if may { a.looked = now }
+    may
+}
+
+priv fn Asked.look(mut a: Asked, mut p: panel.Panel, app: str) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if !a.may_look() { return }
+    let now = a.looked
     let step = noted_step(app)
     if !p.late && now - a.since > 12_000 * MS {
         p.late = true
@@ -173,7 +251,7 @@ pub fn me(s: Seat) -> str needs { std.sys.Process } {
 }
 
 /// Starts a program that goes on without us.
-priv fn start(program: str, args: Vec<str>) needs { std.sys.Process, std.sys.Stdio } {
+pub fn start(program: str, args: Vec<str>) needs { std.sys.Process, std.sys.Stdio } {
     let c = std.sys.command(program)
     c.args = args.clone()
     let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) catch {

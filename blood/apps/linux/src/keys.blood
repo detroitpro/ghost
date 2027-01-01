@@ -60,8 +60,8 @@ pub enum Wish {
 }
 
 /// Escape, for as long as each dictation takes. Ghost works without it, so a desktop that can't, or a user who doesn't
-/// want to, is told once and not asked again. `parent` is the window of the guide, if there is one.
-pub fn watch_escape(app: str, hello: bool, parent: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
+/// want to, is told once and not asked again. `new_name` is this version, if it is new here. `parent` is the window of the guide, if there is one.
+pub fn watch_escape(app: str, hello: bool, new_name: str, parent: str, lines: std.sync.Shared<std.sync.Mutex<desktop.Lines>>, w: Wires)
     needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     let may = true
     // What was asked for while a dictation had Escape.
@@ -86,7 +86,7 @@ pub fn watch_escape(app: str, hello: bool, parent: str, lines: std.sync.Shared<s
         if now is .Some(key) {
             ask_to_type(app, parent, lines, w)
             note_step(app, "all")
-            if hello { let _ = w.news.send(.Hello(key.clone())) }
+            if hello || !new_name.is_empty() { let _ = w.news.send(.Hello { key: key.clone(), new_name: new_name.clone() }) }
         }
     }
 }

@@ -1,0 +1,35 @@
+/// What the window has done while it goes on drawing: looking for a new version, and getting it. Whoever closes the window
+/// meanwhile still gets the new version they asked for.
+namespace linux
+
+pub enum Errand { Look, Take { offer: update.Offer } }
+
+pub enum Back {
+    Nothing
+    Found { offer: update.Offer }
+    /// The new version has arrived and goes into its place.
+    Moving
+    InPlace
+    /// Someone closed the window for the password.
+    Declined
+    Stuck { why: str }
+}
+
+pub fn run_errands(app: str, s: Seat, errands: std.sync.Channel<Errand>, back: std.sync.Channel<Back>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    let .Some(mine) = version(s) else { return }
+    while (try errands.recv()) is .Ok(errand) {
+        let how: Back = try {
+            match errand {
+                .Look => if look(s, mine, .Window)? is .Some(offer) { Back.Found(offer) } else { .Nothing },
+                .Take(offer) => {
+                    take(s, offer, mine, .Window, { => let _ = back.send(.Moving) })?
+                    // One that listens starts again. Where none does, one starts.
+                    if !tell(app) { start(me(s), ["--app", app.clone(), "--hello"]) }
+                    .InPlace
+                },
+            }
+        } catch { Stuck { why } => if why.is_empty() { Back.Declined } else { .Stuck(why) } }
+        let _ = back.send(how)
+    }
+}

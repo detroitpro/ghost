@@ -111,7 +111,6 @@ pub fn Panel.draw(mut p: Panel, mut b: Brush, mut on: look.Canvas) {
         b.say(mut on, first, LEFT, 172.0, 17.0, look.INK)
         b.say(mut on, second, LEFT, 196.0, 13.5, DIM)
     }
-    if p.page is .Switches && !p.version.is_empty() { b.say(mut on, "Ghost ${p.version}", LEFT, 471.0, 13.0, DIM) }
     if !p.note.is_empty() {
         let lines = b.letters.lines(p.note, 13.5, RIGHT - LEFT - 28.0)
         let high = 20.0 * lines.len().to_f32() + 16.0
@@ -155,6 +154,8 @@ priv fn Panel.part(p: Panel, mut b: Brush, mut on: look.Canvas, q: Place, warm: 
                 on.round(look.Box { left: 1.0, top: y, width: 3.0, height: q.at.height }, 0.0, RED, 1.0)
             }
             b.say(mut on, match page { .Words => "Words", .Tongues => "Language", .History => "History", _ => "Switches" }, 28.0, y + 22.0, 14.5, if here || warm { look.INK } else { DIM })
+            // So that nobody has to go there to find out.
+            if page is .Switches && p.fresh is .Here(_) { arrow_up(mut on, 102.0, y + 17.0, 5.0, RED) }
         },
         .Key => {
             let wide = std.f32.min(std.f32.max(b.letters.width(p.key, 14.0) + 18.0, 34.0), 84.0)
@@ -218,10 +219,10 @@ priv fn Panel.part(p: Panel, mut b: Brush, mut on: look.Canvas, q: Place, warm: 
             let word = if p.sure { "Really? All of it?" } else { "Bury everything" }
             b.say(mut on, word, right - b.letters.width(word, 13.0), y + 19.0, 13.0, if warm || p.sure { look.INK } else { RED })
         },
-        .Look => b.say(mut on, "Look now", right - b.letters.width("Look now", 13.0), y + 19.0, 13.0, if warm { look.INK } else { RED }),
         .Quiet => b.switch_row(mut on, q.at, "Quiet, please", "Music pauses and the speaker is muted while you talk.", p.taste.quiet, warm),
         .Login => b.switch_row(mut on, q.at, "Rise when I log in", "Ghost starts by itself and waits for your key.", p.login, warm),
-        .Updates => b.switch_row(mut on, q.at, "Look for fresh blood", "Once a day it asks GitHub. Nothing about you goes along.", p.taste.updates, warm),
+        .Updates => b.switch_row(mut on, q.at, "Look for fresh blood", "It asks GitHub daily and when this window opens, never about you.", p.taste.updates, warm),
+        .Look => p.fresh_row(mut b, mut on, q.at, warm),
     }
 }
 
@@ -311,9 +312,14 @@ priv fn toggle(mut on: look.Canvas, x: f32, y: f32, is_on: bool) {
 }
 
 priv fn Brush.switch_row(mut b: Brush, mut on: look.Canvas, at: look.Box, title: str, more: str, is_on: bool, warm: bool) {
+    row(mut b, mut on, at, title, more, warm)
+    toggle(mut on, RIGHT - 50.0, at.top + 22.0, is_on)
+}
+
+/// What it is called and what it does. The right end is free for a switch or a button.
+fn row(mut b: Brush, mut on: look.Canvas, at: look.Box, title: str, more: str, warm: bool) {
     if warm { on.round(look.Box { left: at.left, top: at.top, width: at.width, height: at.height - 1.0 }, 8.0, RED, 0.08) }
     b.say(mut on, title, LEFT, at.top + 28.0, 15.0, look.INK)
     b.say(mut on, more, LEFT, at.top + 50.0, 13.0, DIM)
-    toggle(mut on, RIGHT - 50.0, at.top + 22.0, is_on)
     thread(mut on, at.top + at.height - 1.0)
 }

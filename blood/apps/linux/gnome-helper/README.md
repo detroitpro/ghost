@@ -16,6 +16,8 @@ interface at `/app/heyghost/Helper`:
 - `CommitText(generation: t, text: s) -> b`: validates caller sender, unlocked/non-overview
   state, matching generation, unchanged window/input focus, and `sensitive == false`, then
   calls `Main.inputMethod.commit(text)` for instant native UTF-8 insertion.
+- `IsCurrent() -> b`: false when the file on the disk is another one than GNOME has loaded, as after an update. Ghost's window then
+  says that the new helper needs a new login.
 - `CancelDictation(generation: t)`: invalidates the caller's active generation.
 
 ## Check without a running desktop

@@ -80,6 +80,16 @@ pub fn has_helper() -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.
     here is .Ok(.Some(_))
 }
 
+/// Whether the helper that runs is from before an update. GNOME takes the new one only at the next login.
+pub fn helper_is_old() -> bool needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let old = try {
+        let b = dbus.Bus.session()?
+        defer dbus.Bus.close(move b)
+        now(mut b)?.is_some() && helper(mut b, "IsCurrent", [])? != .Some(.Bool(true))
+    }
+    old == .Ok(true)
+}
+
 /// A dictation begins here. `.None` without the helper.
 pub fn aim(mut b: dbus.Bus) -> Option<Aim> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
     if helper(mut b, "BeginDictation", [])? is .Some(.Str(json)) { return decoded<Aim>(json) }

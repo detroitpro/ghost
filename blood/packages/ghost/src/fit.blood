@@ -1,0 +1,106 @@
+/// Words that fit the place they go to. The speech model takes everything for a whole sentence: a capital at the start, a full
+/// stop at the end, no space around it. In the middle of a sentence all three are wrong.
+namespace ghost
+
+/// The few letters right before and right after the cursor. Kept no longer than it takes to write, and never printed.
+@derive(Show)
+pub struct Around { priv before: std.Redacted<str>, priv after: std.Redacted<str> }
+
+pub fn Around.of(before: str, after: str) -> Around { Around { before: std.Redacted.new(seen(before)), after: std.Redacted.new(seen(after)) } }
+
+/// Without signs that nobody sees. Web editors keep one in an empty line.
+priv fn seen(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if !(c >= '\u{200b}' && c <= '\u{200f}' || c == '\u{2060}' || c == '\u{feff}' || c == '\u{ad}') { out.push_char(c) } }
+    out
+}
+
+priv fn is_break(c: std.text.Char) -> bool { c == '\n' || c == '\r' || c == '\u{2028}' || c == '\u{2029}' }
+
+priv fn is_in(c: std.text.Char, signs: str) -> bool {
+    for s in signs.chars() { if s == c { return true } }
+    false
+}
+
+/// What stands before the cursor in its own line.
+pub fn Around.line(a: Around) -> str {
+    let line = ""
+    for c in a.before.expose().chars() { if is_break(c) { line = "" } else { line.push_char(c) } }
+    line
+}
+
+/// What stands after it.
+pub fn Around.rest(a: Around) -> view str from { a } { a.after.expose() }
+
+/// These open and close, so what is before them decides.
+priv const QUOTES: str = "\"'`*“”„‘’‚«»"
+/// What follows these sticks to them.
+priv const OPENS: str = "([{<¿¡/\\@#$€£_~"
+
+/// Whether the last of `signs` opens something, so that the next word belongs right behind it.
+priv fn opens(signs: [std.text.Char]) -> bool {
+    let n = signs.len()
+    if n == 0 { return false }
+    let (last, free) = (signs[n - 1], n == 1 || std.text.is_whitespace(signs[n - 2]))
+    if is_in(last, QUOTES) { return free || is_in(signs[n - 2], OPENS) || opens(signs[0..n - 1]) }
+    // well-known, but: one thing - another
+    if last == '-' || last == '–' || last == '—' { return !free }
+    is_in(last, OPENS)
+}
+
+/// Whether the cursor is in the middle of a sentence, so that the next word gets no capital just for being the first.
+pub fn Around.goes_on(a: Around) -> bool {
+    let signs = [c for c in a.line().chars()]
+    // Nothing yet, or only the sign of a list: "- ", "2. ".
+    if !signs.any({ c => std.text.is_alphabetic(c) }) { return false }
+    while std.text.is_whitespace(signs[signs.len() - 1]) { let _ = signs.try_pop() }
+    // In quotes a sentence of its own begins. In brackets mostly not.
+    if opens(signs) { return !is_in(signs[signs.len() - 1], QUOTES) }
+    while is_in(signs[signs.len() - 1], QUOTES) || is_in(signs[signs.len() - 1], ")]}") { let _ = signs.try_pop() }
+    !is_in(signs[signs.len() - 1], ".!?:…")
+}
+
+/// Whether the sentence goes on after the cursor, so that no full stop belongs there.
+priv fn Around.goes_further(a: Around) -> bool {
+    for c in a.rest().chars() {
+        if is_break(c) { return false }
+        if std.text.is_whitespace(c) { continue }
+        return std.text.is_alphabetic(c) && std.text.upper_char(c) != c || is_in(c, ",;:.!?…)]}")
+    }
+    false
+}
+
+priv fn without_stop(text: str) -> str { if text.ends_with(".") && !text.ends_with("..") { text[0..text.len() - 1].clone() } else { text.clone() } }
+
+/// The first letter small, as the language does it.
+priv fn lowered(text: str, tongue: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let turkish = c == 'I' && (tongue == "tr" || tongue == "az")
+        if out.is_empty() && turkish { out.push("ı") } else { out.push_char(if out.is_empty() { std.text.lower_char(c) } else { c }) }
+    }
+    out
+}
+
+/// The words the way this person wants them, and as they fit right here. `small` says that the first one begins with a small
+/// letter.
+pub fn Words.fit(w: Words, taste: Taste, a: Around, small: bool) -> Words {
+    let heard = w.reveal().to_owned()
+    let said = tidied(if small { lowered(heard, taste.tongue) } else { heard }, taste)
+    // Names and short words come after this, and stay as someone wrote them.
+    let words = replaced(if a.goes_further() { without_stop(said) } else { said }, taste)
+    let text = words.reveal().to_owned()
+    if text.is_empty() { return words }
+    let signs = [c for c in a.line().chars()]
+    let front = signs.len() > 0 && !std.text.is_whitespace(signs[signs.len() - 1]) && !opens(signs)
+        && !is_in(first(text), ",.;:!?…)]}»”")
+    let next = first(a.rest())
+    let back = is_word(next) || is_in(next, "([{<¿¡@#$€£„“«")
+    Words.exactly("${if front { " " } else { "" }}$text${if back { " " } else { "" }}")
+}
+
+/// A space when there is nothing.
+priv fn first(text: str) -> std.text.Char {
+    for c in text.chars() { return c }
+    ' '
+}

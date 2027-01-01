@@ -11,6 +11,9 @@ pub fn Words.of(said: str) -> Words { Words { inside: std.Redacted.new(plain_tex
 /// The same, but lines stay. For text that someone wrote in a snippet.
 pub fn Words.with_lines(text: str) -> Words { Words { inside: std.Redacted.new(plain_text(text, true)) } }
 
+/// Just so, with the spaces around it. For text that went through one of the two above.
+pub fn Words.exactly(text: str) -> Words { Words { inside: std.Redacted.new(text.clone()) } }
+
 /// The same with plain quotes and dashes, for typing key by key. `.None` when a letter has no key of its own on an
 /// English keyboard, because GNOME drops those without a word.
 pub fn Words.plain(w: Words) -> Option<Words> {
@@ -26,7 +29,10 @@ pub fn Words.plain(w: Words) -> Option<Words> {
             _ => return .None,
         }
     }
-    .Some(Words.of(out))
+    // Without lines, but with the spaces around it.
+    let front = if out.starts_with(" ") { " " } else { "" }
+    let back = if out.ends_with(" ") { " " } else { "" }
+    .Some(Words.exactly("$front${plain_text(out, false)}$back"))
 }
 
 test "nothing dictated presses Enter" { assert Words.of("rm -rf /\nls\r\n\tdone\n").reveal() == "rm -rf / ls done" }

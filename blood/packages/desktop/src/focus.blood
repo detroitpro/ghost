@@ -1,5 +1,5 @@
 /// Which text field has the keyboard, asked over the desktop's accessibility bus (AT-SPI). Only what kind of thing it
-/// is gets read, never its text or its name.
+/// is gets read, never its name, and of its text only the few letters next to the cursor, to fit new ones in.
 ///
 /// Many apps say nothing there: Electron apps unless told to, many terminals, some old X11 apps. That is `Unknown`,
 /// and never taken for a yes.
@@ -18,7 +18,11 @@ pub enum Focus {
 }
 
 /// Asks all of them the same question at once. `.None` for one that doesn't answer.
-pub service Objects { fn ask(question: str, of: [Node]) -> Vec<Option<dbus.Value>>; }
+pub service Objects {
+    fn ask(question: str, of: [Node]) -> Vec<Option<dbus.Value>>;
+    /// Asks one about its text. Empty when it doesn't answer.
+    fn text(question: str, of: Node, numbers: [i32]) -> Vec<dbus.Value>;
+}
 
 // Numbers from AT-SPI's `atspi-constants.h`: bits in the state, and a role.
 priv const ACTIVE: u64 = 1 << 1
@@ -123,6 +127,25 @@ pub fn filling(node: Node) -> Option<ghost.Filling> needs { Objects } {
     .Some(ghost.Filling { letters, cursor })
 }
 
+/// As many letters as show whether a sentence goes on.
+priv const BEFORE: i32 = 24
+priv const AFTER: i32 = 8
+
+/// The letters next to the cursor of a text field. What is selected gets replaced, so it is in neither.
+pub fn around(node: Node) -> Option<ghost.Around> needs { Objects } {
+    let full = filling(node)?
+    let (from, to) = (full.cursor, full.cursor)
+    let ends = Objects.text("GetSelection", node, [0])
+    if ends.len() == 2 && ends[0] is .I32(a) && ends[1] is .I32(b) && a < b && (a == full.cursor || b == full.cursor) {
+        from = a
+        to = b
+    }
+    if from < 0 || to > full.letters { return .None }
+    let before = Objects.text("GetText", node, [std.num.max(from - BEFORE, 0), from])
+    let after = Objects.text("GetText", node, [to, std.num.min(to + AFTER, full.letters)])
+    if before.len() == 1 && before[0] is .Str(b) && after.len() == 1 && after[0] is .Str(a) { .Some(ghost.Around.of(b, a)) } else { .None }
+}
+
 /// The line to the accessibility bus. It is opened when first needed, and again after it broke.
 pub linear struct Screen { priv bus: Option<dbus.Bus> }
 
@@ -146,28 +169,38 @@ pub layer Objects.Live(screen: std.sync.Shared<std.sync.Mutex<Screen>>): Objects
     fn ask(question: str, of: [Node]) -> Vec<Option<dbus.Value>> {
         screen.with_mutex { mut s => s.ask(question, of) }
     }
+    fn text(question: str, of: Node, numbers: [i32]) -> Vec<dbus.Value> {
+        let call = dbus.Call { to: of.bus.clone(), path: of.path.clone(), interface: "org.a11y.atspi.Text", member: question.clone(),
+            body: [dbus.Value.I32(n) for n in numbers] }
+        let answers = screen.with_mutex { mut s => s.call([call]) }
+        answers[0].clone() ?? []
+    }
 }
 
 priv fn Screen.ask(mut s: Screen, question: str, of: [Node]) -> Vec<Option<dbus.Value>>
     needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let answers: Vec<Option<dbus.Value>> = Vec.filled(of.len(), .None)
     // What a text holds is a property. The rest are methods.
     let calls = if question == "CharacterCount" || question == "CaretOffset" {
         [dbus.Call { to: n.bus.clone(), path: n.path.clone(), interface: "org.freedesktop.DBus.Properties", member: "Get",
             body: [dbus.text("org.a11y.atspi.Text"), dbus.text(question)] } for n in of]
     } else { [dbus.Call { to: n.bus.clone(), path: n.path.clone(), interface: "org.a11y.atspi.Accessible", member: question.clone() } for n in of] }
+    [if a is .Some(body) && body.len() == 1 { .Some(body[0].clone()) } else { .None } for a in s.call(calls)]
+}
+
+/// Asks all at once. `.None` for one that doesn't answer.
+priv fn Screen.call(mut s: Screen, calls: Vec<dbus.Call>) -> Vec<Option<Vec<dbus.Value>>>
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let answers: Vec<Option<Vec<dbus.Value>>> = Vec.filled(calls.len(), .None)
     let bus = match std.mem.replace(mut s.bus, .None) {
         .Some(b) => move b,
         .None => accessibility() catch {
             dbus.Error.NoBus | dbus.Error.TimedOut | dbus.Error.Broken { .. } | dbus.Error.Remote { .. } => return answers,
         },
     }
-    match try bus.call_all(move calls, 200_000_000) {
+    match try bus.call_all(calls.clone(), 200_000_000) {
         .Ok(all) => {
             hang_up(std.mem.replace(mut s.bus, .Some(move bus)))
-            for i in 0..of.len() {
-                if all[i] is .Some(body) && body.len() == 1 { answers[i] = .Some(body[0].plain().to_owned()) }
-            }
+            for i in 0..answers.len() { if all[i] is .Some(body) { answers[i] = .Some([v.plain().to_owned() for v in body]) } }
         },
         .Err(_) => { let _ = dbus.Bus.close(move bus) },
     }

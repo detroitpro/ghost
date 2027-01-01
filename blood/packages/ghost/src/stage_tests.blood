@@ -17,8 +17,13 @@ priv struct Script {
     blind: bool = false
     /// The program takes the words, and they are gone.
     swallows: bool = false
-    /// The field doesn't say how full it is.
+    /// The field doesn't say how full it is, nor what is in it.
     shy: bool = false
+    /// What is in the field already, before and after the cursor.
+    before: str = ""
+    after: str = ""
+    /// The first word is a name.
+    named: bool = false
     /// Typing stops in the middle.
     stumbles: bool = false
     broken: Vec<Trouble> = []
@@ -129,6 +134,7 @@ priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, R
         })
     }
     fn stop() { seen.with_mutex { mut s => s.open = false } }
+    fn is_small(after: str) -> bool { seen.with_mutex { s => s.script.before.ends_with(after) && !s.script.named } }
     fn aim() -> Field {
         let now = std.sys.Clock.now()
         seen.with_mutex { mut s =>
@@ -144,6 +150,13 @@ priv layer World(move script: Script): Key, Escape, Listener, Desk, Clipboard, R
         seen.with_mutex { s =>
             let letters = s.written.fold(0i32, { n, w => n + w.len().to_i32() })
             if s.script.shy { .None } else { .Some(Filling { letters, cursor: letters }) }
+        }
+    }
+    fn around(_of: Field) -> Option<Around> {
+        let now = std.sys.Clock.now()
+        seen.with_mutex { s =>
+            assert !keyboard_at(s.script, now).secret
+            if s.script.shy { .None } else { .Some(Around.of(s.script.before, s.script.after)) }
         }
     }
     fn write(words: Words) -> bool {
@@ -207,6 +220,27 @@ test "held and let go: the words are written" {
         assert outcome == .Written(11)
         assert seen.written == ["hello there"]
         assert seen.kept == ["hello there"]
+    }
+}
+
+test "in the middle of a sentence it fits in, and is a sentence of its own in the history" {
+    let script = Script { presses: [(0, true), (2000, false)], says: "The second one.", before: "I think", after: " is good." }
+    provide { std.sys.Clock.Test, World(script.clone()) } {
+        let (outcome, seen) = play()
+        assert outcome == .Written(15)
+        assert seen.written == [" the second one"]
+        assert seen.kept == ["The second one."]
+    }
+    provide { std.sys.Clock.Test, World(Script { helper: false, says: "Peter.", named: true, ..script.clone() }) } {
+        let (_, seen) = play()
+        // Typed key by key it is the same.
+        assert seen.written == [" Peter"]
+    }
+    // On the clipboard nobody knows where it goes.
+    provide { std.sys.Clock.Test, World(Script { swallows: true, ..script.clone() }) } {
+        let (outcome, seen) = play()
+        assert outcome == .Copied(.Lost)
+        assert seen.copied == ["The second one."]
     }
 }
 

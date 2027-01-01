@@ -91,6 +91,15 @@ pub fn now(mut b: dbus.Bus) -> Option<Now> needs { std.sys.Net, std.sys.Poll, st
     .None
 }
 
+/// The letters next to the text cursor. `.None` when the helper doesn't know this question yet, `.Some(.None)` when something
+/// moved since `aim`.
+pub fn beside(mut b: dbus.Bus, aim: Aim) -> Option<Option<ghost.Around>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
+    let .Some(.Str(json)) = helper(mut b, "Around", [.U64(aim.generation)])? else { return .None }
+    let .Some(sides) = decoded<Vec<str>>(json) else { return .Some(.None) }
+    if sides.len() != 2 { return .None }
+    .Some(.Some(ghost.Around.of(sides[0], sides[1])))
+}
+
 /// Writes at the cursor. False when the field isn't the same any more, is for passwords, or takes no text this way.
 pub fn commit(mut b: dbus.Bus, aim: Aim, words: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { dbus.Error } {
     helper(mut b, "CommitText", [.U64(aim.generation), dbus.text(words)])? == .Some(.Bool(true))

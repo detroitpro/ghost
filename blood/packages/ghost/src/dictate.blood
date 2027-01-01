@@ -68,9 +68,16 @@ priv fn arrived(field: Field, before: Option<Filling>) needs { Desk, std.sys.Clo
     }
 }
 
+/// What was heard, as it belongs at the cursor of this field.
+priv fn fitting(heard: Words, taste: Taste, field: Field) -> Words needs { Desk, Listener } {
+    let .Some(around) = Desk.around(field) else { return heard.polish(taste) }
+    heard.fit(taste, around, around.goes_on() && Listener.is_small(around.line()))
+}
+
 /// Writes at the cursor, once, and only in the field it was meant for.
-priv fn write(words: Words, meant: Field) needs { Desk, std.sys.Clock } fails { Why } {
+priv fn write(heard: Words, taste: Taste, meant: Field) needs { Desk, Listener, std.sys.Clock } fails { Why } {
     let field = check(meant)?
+    let words = fitting(heard, taste, field)
     let before = Desk.filling(field)
     if Desk.write(words) { return arrived(field, before)? }
     let .Some(plain) = words.plain() else { fail .CannotType }
@@ -82,9 +89,12 @@ priv fn write(words: Words, meant: Field) needs { Desk, std.sys.Clock } fails { 
     arrived(field, before)?
 }
 
-/// Gets the words to the cursor, or else to the clipboard.
-priv fn deliver(words: Words, meant: Field) -> Outcome needs { Desk, Clipboard, Memory, std.sys.Clock } {
-    let written = try write(words, meant)
+/// Gets the words to the cursor, or else to the clipboard. There and in the history they are a sentence of their own.
+priv fn deliver(heard: Words, meant: Field) -> Outcome needs { Desk, Listener, Clipboard, Memory, Tastes, std.sys.Clock } {
+    let taste = Tastes.now()
+    let words = heard.polish(taste)
+    if words.is_empty() { return .NothingHeard }
+    let written = try write(heard, taste, meant)
     if written is .Err(.Secret) { return .Secret }
     Memory.keep(words, meant.app)
     let .Err(why) = written else { return .Written(words.length()) }
@@ -133,8 +143,6 @@ priv fn dictate() -> Outcome needs { Key, Escape, Listener, Desk, Clipboard, Roo
         Face.show(.Writing)
         let heard = Listener.finish()?
         if Escape.pressed() { return .Cancelled }
-        let words = heard.polish(Tastes.now())
-        if words.is_empty() { return .NothingHeard }
-        deliver(words, field)
+        deliver(heard, field)
     } catch { trouble => .Failed(trouble) }
 }

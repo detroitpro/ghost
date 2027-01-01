@@ -8,7 +8,7 @@ priv const MS: u64 = 1_000_000
 pub enum Order { Start, Finish, Forget }
 
 /// What goes from the microphone to the reader.
-pub enum Sound { Begin, Piece { samples: Vec<i16> }, End, Forget }
+pub enum Sound { Begin, Piece { samples: Vec<i16> }, End, Forget, Ask { after: ghost.Words } }
 
 /// What the microphone's task says back.
 @derive(Copy, Eq, Show)
@@ -82,14 +82,14 @@ test "an array's own clean voice is taken alone" {
 pub struct Look { turn: u64, glimpse: tinyasr.Glimpse }
 
 /// What was read in it.
-pub struct Seen { turn: u64, stretch: u64, end: u64, words: ghost.Words }
+pub struct Seen { turn: u64, stretch: u64, end: u64, read: std.Redacted<tinyasr.Transcript> }
 
 /// Reads glimpses, one at a time. In a task of its own, so that the one that gathers the sound never waits for it.
 pub fn glance(m: tinyasr.Model, w: Wires) needs { std.tasks.Tasks } {
     while (try w.looks.recv()) is .Ok(l) {
         let spent = tinyasr.Spent {}
-        let words = ghost.Words.of(m.read(l.glimpse.sound, mut spent))
-        let _ = w.seen.send(Seen { turn: l.turn, stretch: l.glimpse.stretch, end: l.glimpse.end, words })
+        let read = std.Redacted.new(m.read(l.glimpse.sound, mut spent))
+        let _ = w.seen.send(Seen { turn: l.turn, stretch: l.glimpse.stretch, end: l.glimpse.end, read })
     }
 }
 
@@ -105,6 +105,8 @@ pub fn read(m: tinyasr.Model, v: tinyasr.Vad, tongue: str, w: Wires)
     let away: Option<Away> = .None
     // Until there is this much sound, it has looked often enough.
     let rest: u64 = 0
+    // The first word of the last dictation.
+    let opening: Option<tinyasr.Opening> = .None
     let shown = ghost.Taste { tongue: tongue.clone() }
     while (try w.sounds.recv()) is .Ok(sound) {
         match sound {
@@ -121,7 +123,7 @@ pub fn read(m: tinyasr.Model, v: tinyasr.Vad, tongue: str, w: Wires)
                     if away is .Some(a) && s.turn == turn { rest = d.heard() + 2 * (d.heard() - std.num.min(a.since, d.heard())) }
                     away = .None
                     if s.turn == turn {
-                        d.glimpsed(s.stretch, s.end, s.words.reveal().to_owned())
+                        d.glimpsed(s.stretch, s.end, s.read.expose())
                         news = true
                     }
                 }
@@ -137,16 +139,19 @@ pub fn read(m: tinyasr.Model, v: tinyasr.Vad, tongue: str, w: Wires)
                 while away is .Some(a) && a.turn == turn && d.is_all(a.stretch, a.end) {
                     let s = w.seen.recv() catch { std.sync.ChannelClosed => break }
                     away = .None
-                    if s.turn == turn { d.glimpsed(s.stretch, s.end, s.words.reveal().to_owned()) }
+                    if s.turn == turn { d.glimpsed(s.stretch, s.end, s.read.expose()) }
                 }
                 let _ = w.words.send(ghost.Words.of(d.finish(m)))
+                opening = d.opening.take()
                 d = tinyasr.Dictation.new()
                 turn += 1
             },
+            .Ask(after) => { let _ = w.small.send(if opening is .Some(o) { m.is_small(o, after.reveal()) } else { false }) },
         }
     }
     w.looks.close()
     w.words.close()
+    w.small.close()
 }
 
 pub layer Ear(w: Wires): ghost.Listener
@@ -166,4 +171,8 @@ pub layer Ear(w: Wires): ghost.Listener
         w.words.recv() catch { std.sync.ChannelClosed => fail .NoMicrophone }
     }
     fn stop() { let _ = w.orders.send(.Forget) }
+    fn is_small(after: str) -> bool {
+        let _ = w.sounds.send(.Ask(ghost.Words.exactly(after)))
+        w.small.recv() catch { std.sync.ChannelClosed => false }
+    }
 }

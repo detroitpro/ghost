@@ -72,9 +72,9 @@ test "a glimpse is taken when there is something new, and not twice" {
 test "what was read in a glimpse counts only for its own stretch, and only if it is all" {
     let d = said([40, 10])
     d.text = "First."
-    d.glimpsed(1, 50, "not mine")
+    d.glimpsed(1, 50, Transcript { words: "not mine", opening: .None })
     assert d.so_far() == "First."
-    d.glimpsed(0, 50, "Second.")
+    d.glimpsed(0, 50, Transcript { words: "Second.", opening: .None })
     assert d.so_far() == "First. Second"
     assert silent(d.speech, 50, 50) && silent(d.speech, 45, 50) && !silent(d.speech, 41, 50) && !silent(d.speech, 20, 50)
     // A cut before the end of a glimpse: what was said after it isn't part of the stretch.

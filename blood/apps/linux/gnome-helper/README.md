@@ -10,6 +10,9 @@ interface at `/app/heyghost/Helper`:
   returns `{ generation, app_id, wm_class, window, has_text_input, sensitive, caret }`. Marks
   `sensitive = true` when Shell is locked/in overview, input purpose is `PASSWORD` or `PIN`,
   or `hidden-text` / `sensitive-data` hints are set (covering Mutter 50.1's unmapped `PIN`).
+- `Around(generation: t) -> s`: for the same caller and under the same conditions as `CommitText`, the few letters next to the
+  text cursor as the app tells GNOME: `["24 before", "8 after"]`, without what is selected, and both empty when the app doesn't say.
+  `null` when something moved or the field is for passwords. Ghost needs them for the space and the capital.
 - `CommitText(generation: t, text: s) -> b`: validates caller sender, unlocked/non-overview
   state, matching generation, unchanged window/input focus, and `sensitive == false`, then
   calls `Main.inputMethod.commit(text)` for instant native UTF-8 insertion.

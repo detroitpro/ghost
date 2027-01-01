@@ -52,6 +52,11 @@ const inputMethod = {
     commit(text) {
         committed.push(text);
     },
+    // What the app says: the text, the cursor, and where a selection began.
+    around: [null, null, null],
+    getSurroundingText() {
+        return this.around;
+    },
 };
 
 const appFor = w => ({
@@ -139,8 +144,19 @@ check(
     `Unexpected BeginDictation: ${JSON.stringify(b1)}`,
 );
 
-// Another D-Bus sender cannot commit using our generation.
+// The few letters next to the cursor, counted as people do, without what is selected.
+const around = async (b, bus = Gio.DBus.session) => JSON.stringify(JSON.parse(await call(bus, 'Around', '(t)', b.generation)));
+inputMethod.around = [`${'far away '.repeat(9)}🚀 I think that is good, and more`, 95, 91];
+check(await around(b1) === '["away far away 🚀 I think "," is good"]', `Unexpected Around(): ${await around(b1)}`);
+inputMethod.around = ['Hi', 2, 2];
+check(await around(b1) === '["Hi",""]', 'Around() with little text');
+inputMethod.around = [null, null, null];
+check(await around(b1) === '["",""]', 'Around() of an app that says nothing');
+inputMethod.around = ['my secret', 9, 9];
+
+// Another D-Bus sender cannot commit using our generation, nor read.
 const other = newConn();
+check(await around(b1, other) === 'null', 'Wrong sender was allowed to read');
 check(
     await call(other, 'CommitText', '(ts)', b1.generation, 'hijack') === false &&
     committed.length === 0,
@@ -159,6 +175,7 @@ check(
 // One-shot: second commit for the same generation is rejected.
 check(
     await call(Gio.DBus.session, 'CommitText', '(ts)', b1.generation, 'again') === false &&
+    await around(b1) === 'null' &&
     committed.length === 1,
     'CommitText allowed replay of same generation',
 );
@@ -218,6 +235,7 @@ for (const [label, setup] of sensitiveCases) {
         await call(Gio.DBus.session, 'CommitText', '(ts)', b.generation, 'secret') === false,
         `CommitText succeeded in sensitive state: ${label}`,
     );
+    check(await around(b) === 'null', `Around() gave letters in sensitive state: ${label}`);
 }
 // Reset to normal non-sensitive state.
 inputMethod.content_purpose = 0;
@@ -231,6 +249,7 @@ global.sessionMode.isGreeter = false;
 // 7. Becoming sensitive / locking / overview mid-dictation blocks CommitText.
 const b5 = await readJson('BeginDictation');
 inputMethod.content_purpose = 9; // PIN
+check(await around(b5) === 'null', 'Becoming PIN mid-dictation did not block Around()');
 inputMethod['notify::content-purpose']();
 check(
     await call(Gio.DBus.session, 'CommitText', '(ts)', b5.generation, '1234') === false,

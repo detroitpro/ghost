@@ -31,7 +31,7 @@ pub struct Glimpse {
 }
 
 /// What was read in a glimpse.
-priv struct Seen { end: u64, words: str }
+priv struct Seen { end: u64, read: Transcript }
 
 /// Where the sound stands. The sound itself is kept until its stretch is read.
 pub struct Dictation {
@@ -42,6 +42,8 @@ pub struct Dictation {
     priv speaking: bool
     /// What was read of the stretches that are over.
     pub text: str
+    /// The first word of all.
+    pub opening: Option<Opening> = .None
     /// How many of them there are, and how much sound came in all, in chunks.
     priv stretch: u64 = 0
     priv heard: u64 = 0
@@ -72,7 +74,7 @@ pub fn Dictation.heard(d: Dictation) -> u64 { d.heard }
 /// the model puts one wherever the sound stops.
 pub fn Dictation.so_far(d: Dictation) -> str {
     let .Some(s) = d.seen else { return d.text.clone() }
-    let open = if s.words.ends_with(".") && !s.words.ends_with("..") { s.words[0..s.words.len() - 1].clone() } else { s.words.clone() }
+    let open = if s.read.words.ends_with(".") && !s.read.words.ends_with("..") { s.read.words[0..s.read.words.len() - 1].clone() } else { s.read.words.clone() }
     if d.text.is_empty() { open } else { "${d.text} $open" }
 }
 
@@ -96,8 +98,8 @@ pub fn Dictation.glimpse(mut d: Dictation, tired: bool) -> Option<Glimpse> {
 }
 
 /// Takes what was read in a glimpse. Too late for a stretch that is over.
-pub fn Dictation.glimpsed(mut d: Dictation, stretch: u64, end: u64, words: str) {
-    if stretch == d.stretch { d.seen = .Some(Seen { end, words: words.clone() }) }
+pub fn Dictation.glimpsed(mut d: Dictation, stretch: u64, end: u64, read: Transcript) {
+    if stretch == d.stretch { d.seen = .Some(Seen { end, read: read.clone() }) }
 }
 
 /// Whether this glimpse has all that was said, so that waiting for it is better than reading again.
@@ -150,18 +152,18 @@ pub fn Dictation.finish(mut d: Dictation, m: Model) -> str needs { std.tasks.Tas
 priv fn Dictation.read_until(mut d: Dictation, m: Model, end: u64) needs { std.tasks.Tasks } {
     let to = std.num.min(end * CHUNK, d.sound.len())
     let known = std.num.min(end, d.speech.len())
-    let known_words: Option<str> = .None
-    if d.seen.take() is .Some(s) && silent(d.speech, s.end, known) { known_words = .Some(s.words.clone()) }
+    let read: Option<Transcript> = .None
+    if d.seen.take() is .Some(s) && silent(d.speech, s.end, known) { read = .Some(s.read.clone()) }
     d.stretch += 1
     d.looked = 0
-    let kept = if known_words.is_some() { [] } else { without_silence(d.sound[0..to], d.speech[0..known]) }
-    if kept.len() > 0 || known_words.is_some() {
+    if read.is_none() {
+        let kept = without_silence(d.sound[0..to], d.speech[0..known])
         let spent = Spent {}
-        let words = known_words ?? m.read(kept, mut spent)
-        if !words.is_empty() {
-            if !d.text.is_empty() { d.text.push(" ") }
-            d.text.push(words)
-        }
+        if kept.len() > 0 { read = .Some(m.read(kept, mut spent)) }
+    }
+    if read is .Some(r) && !r.words.is_empty() {
+        if d.text.is_empty() { d.opening = r.opening.clone() } else { d.text.push(" ") }
+        d.text.push(r.words)
     }
     d.sound = d.sound[to..d.sound.len()].to_vec()
     d.speech = d.speech[known..d.speech.len()].to_vec()

@@ -2,10 +2,18 @@ namespace desktop
 
 /// A desktop written out: each line is a thing on the screen, its parent, its state, its role, and whether one can
 /// write in it.
-priv struct Thing { path: str, under: str, state: u64 = SHOWING, role: u32 = 0, text: bool = false, silent: bool = false }
+priv struct Thing { path: str, under: str, state: u64 = SHOWING, role: u32 = 0, text: bool = false, silent: bool = false,
+    holds: str = "letters", cursor: i32 = 7, selected: i32 = 0, until: i32 = 0 }
 
 priv layer Drawn(things: Vec<Thing>): Objects {
     fn ask(question: str, of: [Node]) -> Vec<Option<dbus.Value>> { [answer(things, question, n.path) for n in of] }
+    fn text(question: str, of: Node, numbers: [i32]) -> Vec<dbus.Value> {
+        let t = things.find({ t => t.path == of.path }) ?? Thing { path: "", under: "" }
+        if question == "GetSelection" { return if t.until > 0 { [.I32(t.selected), .I32(t.until)] } else { [] } }
+        // It fails like the real one for letters that aren't there.
+        assert question == "GetText" && 0 <= numbers[0] && numbers[0] <= numbers[1] && numbers[1] <= t.holds.len().to_i32()
+        [dbus.text(t.holds[numbers[0].to_u64()..numbers[1].to_u64()].clone())]
+    }
 }
 
 priv fn answer(things: Vec<Thing>, question: str, path: str) -> Option<dbus.Value> {
@@ -19,7 +27,8 @@ priv fn answer(things: Vec<Thing>, question: str, path: str) -> Option<dbus.Valu
     match question {
         "GetState" => .Some(.Array(dbus.List { of: "u", items: [.U32((t.state & 0xffffffff).to_u32()), .U32((t.state >> 32).to_u32())] })),
         "GetRole" => .Some(.U32(t.role)),
-        "CharacterCount" | "CaretOffset" => if t.text { .Some(.I32(7)) } else { .None },
+        "CharacterCount" => if t.text { .Some(.I32(t.holds.len().to_i32())) } else { .None },
+        "CaretOffset" => if t.text { .Some(.I32(t.cursor)) } else { .None },
         _ => .Some(.Array(dbus.List { of: "s", items: if t.text { [dbus.text("org.a11y.atspi.EditableText")] } else { [] } })),
     }
 }
@@ -52,6 +61,26 @@ test "a field says how full it is, unless it is made of parts" {
     let parts = editor(field)
     parts.push(Thing { path: "paragraph", under: "field", text: true })
     provide { Drawn(parts) } { assert filling(node).is_none() }
+}
+
+test "it gives the few letters next to the cursor, and no more" {
+    let node = Node { bus: "field", path: "field" }
+    let long = "This is a secret that is far away. I think that the second one is good, and this is far away again."
+    let base = Thing { path: "field", under: "page", text: true, holds: long, cursor: 52 }
+    let table: Vec<(Thing, str, str)> = [
+        (base.clone(), " away. I think that the ", "second o"),
+        // What is selected will be replaced, from whichever side it was.
+        (Thing { selected: 52, until: 63, ..base.clone() }, " away. I think that the ", "is good,"),
+        (Thing { selected: 52, until: 63, cursor: 63, ..base.clone() }, " away. I think that the ", "is good,"),
+        (Thing { holds: "", cursor: 0, ..base.clone() }, "", ""),
+        (Thing { holds: "Hi", cursor: 2, ..base.clone() }, "Hi", ""),
+    ]
+    for (field, before, after) in table {
+        provide { Drawn(editor(field)) } { assert around(node) is .Some(a) && a.line() == before && a.rest() == after }
+    }
+    for odd in [Thing { cursor: -1, ..base.clone() }, Thing { cursor: 900, ..base.clone() }, Thing { text: false, ..base.clone() }] {
+        provide { Drawn(editor(odd)) } { assert around(node).is_none() }
+    }
 }
 
 test "when in doubt, it says so" {

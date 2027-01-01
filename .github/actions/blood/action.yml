@@ -7,8 +7,8 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        ver="0.0.28"
-        sha="6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
+        ver="0.0.30"
+        sha="634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab"
         curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${ver}/blood-${ver}-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
         echo "${sha}  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
         mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"

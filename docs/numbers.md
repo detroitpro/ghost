@@ -11,8 +11,8 @@ i5-11600K from 2021, without using a graphics card.
 | Say | Exactly | Against the Rust version |
 |---|---|---|
 | **0.3 GB of memory** | 295 MB, at most 313 MB; 325 MB after an afternoon of real use | 2.9 GB (2.6 GB for `ghostd`, 0.33 GB for the desktop app): **9 times less** |
-| **48 MB, everything included** | program 7.4 MB, speech model 38.3 MB, voice detector 2.2 MB. It was 47 MB until January 1, 2027 | 2.5 GB (72 MB installed, 2.4 GB for the speech model): **50 times less** |
-| **One download of 39 MB, and it works** | 38.7 MB for Debian and Ubuntu, 39.6 MB as an AppImage; the package has the speech model in it and needs only the C library (glibc 2.38: Ubuntu 24.04 and 26.04, Debian 13) | 82 MB, then 2.4 GB for the speech model |
+| **47 MB, everything included** | program 6.8 MB, speech model 38.3 MB, voice detector 2.2 MB. It was 48 MB with Blood 0.0.28, whose program was 7.4 MB | 2.5 GB (72 MB installed, 2.4 GB for the speech model): **50 times less** |
+| **One download of 39 MB, and it works** | 38.6 MB for Debian and Ubuntu, 39.4 MB as an AppImage; the package has the speech model in it and needs only the C library (glibc 2.38: Ubuntu 24.04 and 26.04, Debian 13) | 82 MB, then 2.4 GB for the speech model |
 | **Nothing runs until you press the key** | 0.0% of one core: 1.5 milliseconds of processor time in 45 seconds, microphone closed | not measured |
 | **Your voice never leaves your computer** | the program connects to no other computer. Once a day, and when its window opens, it has `curl` ask GitHub for the number of the newest version, with nothing about you in the question, and you can turn that off. The speech model couldn't connect even if it wanted to: its package has no network access (`caps`). The microphone's package does, because a socket on this computer counts as one | the same promise |
 | **Ready in a second** | 0.9 to 1.0 s from starting the program to the key working, model loaded | not measured |

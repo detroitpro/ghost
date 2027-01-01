@@ -20,6 +20,13 @@ mkdir -p "$work"/home/.local/share/{gnome-shell/extensions,applications} && work
 if [[ -n ${GHOST:-} ]]; then cp "$GHOST" "$work/ghost"
 else (cd "$root/blood" && blood build --release linux.main -o "$work/ghost"); fi
 cp -r "$here/../gnome-helper/ghost@heyghost.app" "$work/home/.local/share/gnome-shell/extensions/"
+if [[ $script == window.py ]]; then
+  # GitHub is made up, but what comes from it is the real German.
+  export TONGUES=$models
+  file=fr-de.tzf.gz from=https://github.com/dkaraush/tinyasr/raw/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models
+  [[ -s $models/$file ]] || { curl -fsSL "$from/$file" -o "$models/$file.part" && mv "$models/$file.part" "$models/$file"; }
+  mkdir -p "$work/bin" && cp "$here/../fake_curl.sh" "$work/bin/curl" && export PATH="$work/bin:$PATH"
+fi
 export root here
 export SETTINGS="[org/gnome/shell]
 enabled-extensions=['ghost@heyghost.app']

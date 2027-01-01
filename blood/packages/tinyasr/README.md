@@ -4,7 +4,7 @@ Speech to text on the processor, in plain Blood, with Telegram's [TinyASR](https
 models. No C library, no graphics card, no internet.
 
 ```blood
-let m = tinyasr.Model.load(file)?             // a .tzf file, unpacked
+let m = tinyasr.Model.load(file, "en")?       // a .tzf file, unpacked, and one of its languages
 let spent = tinyasr.Spent {}
 let text = m.read(sound, mut spent)           // 16 kHz, one channel, from -1 to 1
 ```
@@ -44,8 +44,10 @@ memory.
 
 - `read` takes about 20 seconds of sound at most. Use `Dictation` for more.
 - `read_ready` can take a second, so the microphone has to wait or be read elsewhere meanwhile.
-- Only the first language of a model: English in the two above.
-- No live words yet, no list of words to favour, and not the "zapformer" models.
+- One language at a time, as in the original. `Model.load` has to be told which.
+- No live words yet, no list of words to favour, and not the "zapformer" models: those are 26 of the 38 files. What works is
+  `ar`, `en-es-it-pt`, `en-fa`, `en-km`, `en-ru-uk`, `fr-de`, `hi-mr-ur`, `id-ms`, `pl-cs-sk`, `tr-az`, `uz` and `zh`. Languages without
+  spaces between words, and those with other marks than . ? ! at the end of a sentence, weren't tried.
 - Needs a processor with AVX2, as Blood does by default.
 
 ## Licence

@@ -68,12 +68,17 @@ pub fn Panel.draw(mut p: Panel, mut b: Brush, mut on: look.Canvas) {
     p.stale = false
     on.pixels = b.ground.pixels.clone()
     on.ghost(93.0, 84.0, 104.0, p.gaze.x, p.gaze.y)
-    let (title, colour) = match p.page { .Words => ("YOUR WORDS", RED), .History => ("WHAT YOU SAID", RED), .Switches => ("SWITCHES", RED) }
+    let (title, colour) = match p.page { .Words => ("YOUR WORDS", RED), .Tongues => ("TONGUES", RED), .History => ("WHAT YOU SAID", RED), .Switches => ("SWITCHES", RED) }
     b.tall.glow(mut on, title, LEFT, 66, 50.0, colour)
     let view = p.view()
     let under = p.under()
     on.only(view)
     if p.page is .Words { p.headlines(mut b, mut on) }
+    if p.page is .Tongues {
+        b.caps(mut on, "WHAT YOU SPEAK", LEFT, 104)
+        b.say(mut on, "One at a time: Ghost doesn't guess. A new one is fetched once from GitHub,", LEFT, 376.0, 13.0, DIM)
+        b.say(mut on, "and then works without the internet, like the first.", LEFT, 395.0, 13.0, DIM)
+    }
     for q in p.places() {
         on.only(if q.rolls { view } else { look.EVERYWHERE })
         let warm = under == .Some(q.spot)
@@ -124,7 +129,7 @@ priv fn Panel.part(p: Panel, mut b: Brush, mut on: look.Canvas, q: Place, warm: 
                 for i in 0..SIDE.to_i64() { on.round(look.Box { left: i.to_f32(), top: y, width: 1.0, height: q.at.height }, 0.0, RED, 0.3 * (1.0 - i.to_f32() / SIDE)) }
                 on.round(look.Box { left: 1.0, top: y, width: 3.0, height: q.at.height }, 0.0, RED, 1.0)
             }
-            b.say(mut on, match page { .Words => "Words", .History => "History", .Switches => "Switches" }, 28.0, y + 22.0, 14.5, if here || warm { look.INK } else { DIM })
+            b.say(mut on, match page { .Words => "Words", .Tongues => "Language", .History => "History", .Switches => "Switches" }, 28.0, y + 22.0, 14.5, if here || warm { look.INK } else { DIM })
         },
         .Key => {
             let wide = std.f32.min(std.f32.max(b.letters.width(p.key, 14.0) + 18.0, 34.0), 84.0)
@@ -150,6 +155,15 @@ priv fn Panel.part(p: Panel, mut b: Brush, mut on: look.Canvas, q: Place, warm: 
             entry(mut b, mut on, y, s.say, s.write.replace("\n", " · "), s.enabled, warm)
         },
         .DropName(_) | .DropSnippet(_) => cross(mut on, right - 11.0, y + 15.0, 4.5, if warm { look.INK } else { DEEP }),
+        .Tongue(i) => {
+            let t = p.tongues[i]
+            let (spoken, coming) = (t.code == p.taste.tongue, t.code == p.fetching)
+            frame(mut on, q.at, 8.0, if spoken || coming || warm { RED } else { EDGE }, if spoken { RED } else { DARK })
+            if coming { on.round(look.Box { left: x + 1.0, top: y + 1.0, width: std.f32.max((q.at.width - 2.0) * p.share, 14.0), height: q.at.height - 2.0 }, 7.0, DEEP, 1.0) }
+            b.say(mut on, t.name, x + 12.0, y + 24.0, WORDS, if spoken { look.NIGHT } else if warm || coming { look.INK } else { SOFT })
+            let more = if coming { "${(p.share * 100.0).to_u64()}%" } else if t.megabytes > 0 { "${t.megabytes} MB" } else { "" }
+            b.say(mut on, more, right - 10.0 - b.letters.width(more, 11.5), y + 23.5, 11.5, if coming { look.INK } else { DIM })
+        },
         .Said(i) => {
             let r = p.past[i]
             if warm { on.round(q.at, 8.0, RED, 0.08) }

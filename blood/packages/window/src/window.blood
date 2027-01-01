@@ -141,6 +141,9 @@ pub fn Window.next(mut w: Window) -> Input needs { std.sys.Net } fails { x11.Err
     .Nothing
 }
 
+/// Takes in what has happened since, without waiting for more.
+pub fn Window.glance(mut w: Window) needs { std.sys.Net } fails { x11.Error } { w.line.sync()? }
+
 /// Whether more has happened already. A picture can wait until all of that is known.
 pub fn Window.has_more(w: Window) -> bool { w.line.has_events() }
 

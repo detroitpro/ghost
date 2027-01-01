@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from gi.repository import GdkPixbuf
 from stage import (
@@ -106,7 +107,7 @@ def keyboard(steps):
     time.sleep(0.5)
 
 
-WORDS, HISTORY, SWITCHES = (60, 175), (60, 209), (60, 243)
+WORDS, LANGUAGE, HISTORY, SWITCHES = (60, 175), (60, 209), (60, 243), (60, 277)
 
 ghost = start()
 key = work / "run/ghost-test.key"
@@ -165,6 +166,38 @@ portal("Rebind", "(ss)", "dictate", "F8")
 check("another key is written down", until(lambda: key.read_text() == "Press F8", 3))
 click(290, 263)
 photograph("words.png")
+
+click(*LANGUAGE)
+# German isn't here yet. GitHub is made up, and slow enough to see how far it is.
+click(290, 181)
+until(lambda: (work / "home/.local/share/ghost/tongues/fr-de.tzf.part").exists(), 5)
+time.sleep(0.6)
+photograph("fetching.png")
+check("another language is fetched and used", until(lambda: taste()["tongue"] == "de", 30), taste())
+binds = sum("binds dictate" in line for line in portal("Seen"))
+# Ghost is still starting again for German.
+click(290, 275)
+check("or used at once, if it is here", until(lambda: taste()["tongue"] == "ru", 5), taste())
+time.sleep(0.5)
+photograph("language.png")
+tell_fields("clear")
+hold(56, True)
+tap(15)
+hold(56, False)
+until(lambda: held().get("keyboard") == "text", 3)
+again = until(lambda: sum("binds dictate" in line for line in portal("Seen")) > binds, 15)
+check("Ghost starts again for it", again, log.read_text())
+time.sleep(0.5)
+portal("Press", "(sb)", "dictate", True)
+until(lambda: said()[-1:] == ["Listening"], 5)
+subprocess.run([*PLAY[:-1], str(Path(PLAY[-1]).with_name("graffiti.pcm"))], check=True)
+portal("Press", "(sb)", "dictate", False)
+russian = "Не оскверняйте это место, нанося или выцарапывая граффити на объекты вокруг."
+check(
+    "Ghost reads it from the next dictation on",
+    until(lambda: held()["text"] == russian, 15),
+    held(),
+)
 
 click(*SWITCHES)
 click(400, 126)

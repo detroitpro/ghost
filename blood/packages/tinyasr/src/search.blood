@@ -37,17 +37,14 @@ priv struct Reading { said: Said, score: f32, toks: Vec<Heard>, pending: bool }
 /// Most pieces in one moment, before time is made to move on.
 priv const MAX_AT_ONCE: u64 = 5
 
-pub fn Speller.load(mut t: Tzf) -> Speller fails { TzfError } {
+pub fn Speller.load(mut t: Tzf, tongue: u64) -> Speller fails { TzfError } {
     let emb = t.take("decoder.embedding.weight")?
     let conv = t.take("decoder.conv.weight")?
-    let shared = t.setting("shared", 0).to_u64()
-    let own = t.setting("lang_size", 0).to_u64()
-    let ids: Vec<u64> = []
-    for i in 0..shared + own { ids.push(i) }
+    let ids = t.allowed(tongue)
     let ow = t.take("joiner.output_linear.weight")?
     let ob = t.take("joiner.output_linear.bias")?
     let jd = ow.data.len() / ow.dims[0]
-    if ids.len() == 0 || ids.len() > ow.dims[0] || emb.dims.len() != 2 || conv.dims.len() != 3 {
+    if ids.len() == 0 || ids[ids.len() - 1] >= ow.dims[0] || emb.dims.len() != 2 || conv.dims.len() != 3 {
         fail TzfError { message: "model file: the word search has the wrong size" }
     }
     let memory: Option<Memory> = .None
@@ -70,11 +67,17 @@ pub fn Speller.load(mut t: Tzf) -> Speller fails { TzfError } {
     let lasts: Option<Strips> = .None
     if t.tensors.contains("joiner.duration_linear.weight") { lasts = .Some(lin(mut t, "joiner.duration_linear", true)?) }
     let accent: Vec<f32> = []
-    if t.tensors.contains("lang_dec.weight") { accent = t.take("lang_dec.weight")?.data[0..emb.dims[1]].to_vec() }
+    if t.tensors.contains("lang_dec.weight") {
+        let all = t.take("lang_dec.weight")?.data
+        let d = emb.dims[1]
+        if all.len() < (tongue + 1) * d { fail TzfError { message: "model file: a language is missing" } }
+        accent = all[tongue * d..(tongue + 1) * d].to_vec()
+    }
+    let fits = [ob.data[id] for id in ids]
     Speller {
         d: emb.dims[1], context: conv.dims[2], emb: emb.data, conv: conv.data,
         heard: lin(mut t, "joiner.encoder_proj", true)?, said: lin(mut t, "joiner.decoder_proj", true)?,
-        next: Strips.build(ids.len(), jd, ob.data[0..ids.len()], { o, i => ow.data[o * jd + i] }),
+        next: Strips.build(ids.len(), jd, fits, { o, i => ow.data[ids[o] * jd + i] }),
         ids: move ids, lasts: move lasts, memory: move memory, accent: move accent,
     }
 }

@@ -1,4 +1,4 @@
-/// `read_try MODEL.tzf FILE...`: each file holds 16 kHz sound, one channel, as 16-bit numbers (`.pcm`) or 32-bit
+/// `read_try MODEL.tzf[:LANGUAGE] FILE...`: each file holds 16 kHz sound, one channel, as 16-bit numbers (`.pcm`) or 32-bit
 /// floats (`.f32`). One line for each: name, seconds, milliseconds, text.
 ///
 /// `read_try MODEL.tzf VOICE.onnx FILE...` reads along instead, as a dictation does, and the milliseconds are only
@@ -34,7 +34,10 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std
     fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError } {
     let args = std.os.args()
     let begin = std.sys.Clock.now()
-    let m = tinyasr.Model.load(std.sys.Fs.read(args[0])?)?
+    // `MODEL.tzf:ru` reads as Russian.
+    let at = args[0].find(".tzf:") catch { std.NotFound { .. } => args[0].len() }
+    let (file, tongue) = if at < args[0].len() { (args[0][0..at + 4].clone(), args[0][at + 5..args[0].len()].clone()) } else { (args[0].clone(), "") }
+    let m = tinyasr.Model.load(std.sys.Fs.read(file)?, tongue)?
     std.sys.Stdio.eprintln("loaded in ${(std.sys.Clock.now() - begin) / 1_000_000} ms")
     let voice: Option<tinyasr.Vad> = if args.len() > 1 && args[1].ends_with(".onnx") { .Some(tinyasr.Vad.load(std.sys.Fs.read(args[1])?)?) } else { .None }
     let first: u64 = if voice.is_some() { 2 } else { 1 }

@@ -353,7 +353,7 @@ priv fn Embed.forward(e: Embed, feats: [f32], t: u64) -> (Vec<f32>, u64) needs {
 
 pub struct Encoder { pub embed: Embed, pub stacks: Vec<Stack>, pub out_down: Vec<f32>, pub lang_vec: Vec<f32>, pub pos_dim: u64 }
 
-/// Full-context encoder output (25 Hz frames x 512) for fbank features (t x 80), language 0.
+/// Full-context encoder output (25 Hz frames x 512) for fbank features (t x 80).
 pub fn Encoder.encode(m: Encoder, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
     let (e, tc) = m.embed.forward(feats, t)
     let d0 = m.stacks[0].dim
@@ -457,7 +457,7 @@ priv fn conv_of(mut t: Tzf, p: str, dim: u64, kernel: u64) -> ConvMod fails { Tz
     }
 }
 
-pub fn Encoder.load(mut t: Tzf) -> Encoder fails { TzfError } {
+pub fn Encoder.load(mut t: Tzf, tongue: u64) -> Encoder fails { TzfError } {
     let ns = t.setting("n_stacks", 0).to_u64()
     let pos_dim = t.setting("pos_dim", 0).to_u64()
     if ns == 0 || pos_dim == 0 { fail TzfError { message: "model file: not a Zipformer2 encoder" } }
@@ -519,11 +519,12 @@ pub fn Encoder.load(mut t: Tzf) -> Encoder fails { TzfError } {
     }
     let d0 = stacks[0].dim
     let le = vec_of(mut t, "lang_embed.weight")?
+    if le.len() < (tongue + 1) * d0 { fail TzfError { message: "model file: a language is missing" } }
     Encoder {
         embed: embed,
         stacks: stacks,
         out_down: softmax_vec(vec_of(mut t, "encoder.downsample_output.bias")?),
-        lang_vec: le[0..d0].to_vec(),
+        lang_vec: le[tongue * d0..(tongue + 1) * d0].to_vec(),
         pos_dim: pos_dim,
     }
 }

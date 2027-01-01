@@ -57,9 +57,15 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std
         }
         let t = std.sys.Clock.now()
         let spent = tinyasr.Spent {}
-        let text = m.read(x, mut spent)
+        let read = m.read(x, mut spent)
         let ms = (std.sys.Clock.now() - t) / 1_000_000
-        std.sys.Stdio.write_out("${args[i]}\t${x.len() / 16000}\t$ms\t$text\n")?
+        std.sys.Stdio.write_out("${args[i]}\t${x.len() / 16000}\t$ms\t${read.words}\n")?
+        // AFTER="I think that" asks how the first word is written after those.
+        if std.sys.Env.var("AFTER") is .Some(before) && read.opening is .Some(o) {
+            let t = std.sys.Clock.now()
+            let small = m.is_small(o, before)
+            std.sys.Stdio.eprintln("  ${if small { "small" } else { "big" }}, asked in ${(std.sys.Clock.now() - t) / 1_000} us")
+        }
         std.sys.Stdio.eprintln("  features ${spent.features / 1_000_000}, encoder ${spent.encoder / 1_000_000}, words ${spent.words / 1_000_000} ms")
     }
 }

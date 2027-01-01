@@ -1,0 +1,62 @@
+namespace ghost
+
+/// What gets written where the cursor `|` is. The first word is an ordinary one.
+priv fn put(said: str, place: str) -> str {
+    let at = place.find("|") catch { std.NotFound { .. } => 0 }
+    let a = Around.of(place[0..at].clone(), place[at + 1..place.len()].clone())
+    Words.of(said).fit(Taste { dictionary: [Term { term: "iPhone" }, Term { term: "Blood" }],
+        snippets: [Snippet { say: "my email", write: "me@example.com" }, Snippet { say: "my name", write: "Ghost Inc." }] }, a, a.goes_on()).reveal().to_owned()
+}
+
+test "the first word fits what is before it" {
+    for (place, written) in [
+        // Nothing before it, or a sentence that is over.
+        ("|", "The second one."), ("Well. |", "The second one."), ("Well.|", " The second one."), ("Really?|", " The second one."),
+        ("He said so (twice).|", " The second one."), ("\"Well.\"|", " The second one."), ("And then… |", "The second one."),
+        // The middle of one.
+        ("I think|", " the second one."), ("I think |", "the second one."), ("Yes,|", " the second one."), ("Number 7 |", "the second one."),
+        ("I think (maybe)|", " the second one."), ("The \"old\" |", "the second one."), ("One thing -|", " the second one."),
+        // A line or a list begins.
+        ("I think\n|", "The second one."), ("I think\n- |", "The second one."), ("2. |", "The second one."), ("# |", "The second one."),
+        // Web editors: signs nobody sees.
+        ("\u{feff}|", "The second one."), ("I think\u{200b}|", " the second one."),
+        // What opens has no space after it.
+        ("I think (|", "the second one."), ("I think \"|", "The second one."), ("He said: “|", "The second one."), ("well-|", "the second one."),
+        ("either/|", "the second one."), ("„Ja“|", " the second one."), ("Er sagte „|", "The second one."),
+    ] { assert put("The second one.", place) == written }
+}
+
+test "its end fits what is after it" {
+    for (place, written) in [
+        ("| is good.", "The second one"), ("I think |is good.", "the second one "), ("I think | is good.", "the second one"),
+        ("I think |, maybe.", "the second one"), ("I think |.", "the second one"), ("I think (|)", "the second one"),
+        // Another sentence follows, or nothing, or only on the next line.
+        ("Well. | This too.", "The second one."), ("Well. |This too.", "The second one. "), ("I think |\nand so on", "the second one."),
+        ("I think |  ", "the second one."),
+    ] { assert put("The second one.", place) == written }
+    // Only a full stop says nothing.
+    assert put("The second one?", "I think | is good.") == "the second one?"
+    assert put("The second one...", "I think | is good.") == "the second one..."
+}
+
+test "names and short words stay as someone wrote them" {
+    assert put("Blood is a language.", "I think |") == "Blood is a language."
+    assert put("IPhone.", "My |") == "iPhone."
+    assert put("My email.", "Write to | now.") == "me@example.com"
+    assert put("My name.", "We are | and") == "Ghost Inc."
+    // The filler had the capital, and the next word keeps what it was.
+    assert put("Um, Peter said so.", "I think |") == "Peter said so."
+    assert put("Um.", "I think |").is_empty()
+}
+
+test "a small letter in Turkish" {
+    let a = Around.of("Bence ", "")
+    assert Words.of("Irmak güzel.").fit(Taste { tongue: "tr" }, a, true).reveal() == "ırmak güzel."
+    assert Words.of("Ähnlich.").fit(Taste { tongue: "de" }, a, true).reveal() == "ähnlich."
+}
+
+test "nobody sees the text in a log" { assert !"${Around.of("my secret", "")}".contains("secret") }
+
+test "typed key by key it keeps its spaces, and no line" {
+    assert Words.exactly(" one\ntwo ").plain() is .Some(w) && w.reveal() == " one two "
+}

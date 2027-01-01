@@ -74,9 +74,12 @@ priv fn swap(text: str, phrases: Vec<Phrase>) -> str {
 }
 
 /// The words the way this person wants them written.
-pub fn Words.polish(w: Words, taste: Taste) -> Words {
-    let heard = w.reveal().to_owned()
-    let text = if taste.keep_fillers { heard } else { clean(heard, taste.tongue) }
+pub fn Words.polish(w: Words, taste: Taste) -> Words { replaced(tidied(w.reveal().to_owned(), taste), taste) }
+
+priv fn tidied(heard: str, taste: Taste) -> str { if taste.keep_fillers { heard.clone() } else { clean(heard, taste.tongue) } }
+
+/// With this person's names and short words in place of what was said.
+priv fn replaced(text: str, taste: Taste) -> Words {
     let names: Vec<Phrase> = []
     for t in taste.dictionary {
         // The term itself too, for its capitals.

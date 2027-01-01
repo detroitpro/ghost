@@ -36,20 +36,24 @@ priv const TAIL: u64 = 12800
 @derive(Copy)
 pub struct Spent { pub features: u64 = 0, pub encoder: u64 = 0, pub words: u64 = 0 }
 
+/// What was read, and its first word, to be asked about later.
+pub struct Transcript { pub words: str, pub opening: Option<Opening> }
+
 /// Reads up to about 20 seconds of sound at 16 kHz, in one go.
-pub fn Model.read(m: Model, sound: [f32], mut spent: Spent) -> str needs { std.tasks.Tasks } {
+pub fn Model.read(m: Model, sound: [f32], mut spent: Spent) -> Transcript needs { std.tasks.Tasks } {
     let begin = std.perf.now_ns()
     let x: Vec<f32> = Vec.with_capacity(sound.len() + TAIL)
     for v in sound { x.push(v) }
     for _ in 0..TAIL { x.push(0.0) }
     let t = fbank_frames(x.len())
-    if t < 16 { return "" }
+    if t < 16 { return Transcript { words: "", opening: .None } }
     let f = m.front.all(x)
     let ready = std.perf.now_ns()
     let (enc, te) = m.encoder.encode(f, t)
     let heard = std.perf.now_ns()
-    let ids: Vec<u64> = []
-    for h in m.speller.search(enc, te, 4) { ids.push(h.id) }
+    let toks = m.speller.search(enc, te, 4)
     spent = Spent { features: ready - begin, encoder: heard - ready, words: std.perf.now_ns() - heard }
-    std.text.join(words_of(m.pieces, ids), " ").replace("«", m.quotes[0]).replace("»", m.quotes[1])
+    let words = words_of(m.pieces, [h.id for h in toks])
+    Transcript { words: std.text.join(words, " ").replace("«", m.quotes[0]).replace("»", m.quotes[1]),
+        opening: Opening.of(m.speller, enc, toks, words) }
 }

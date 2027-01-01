@@ -17,6 +17,8 @@ bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 MUTTER = "org.gnome.Mutter.RemoteDesktop"
 SESSION = f"{MUTTER}.Session"
 SAID = "Many people don't think about them as dinosaurs because they have feathers and can fly."
+# The same in the middle of "They say is true."
+FITS = f"They say m{SAID[1:-1]} is true."
 PLAY = ["pacat", "--raw", "--format=s16le", "--rate=16000", "--channels=1", "--device=made_up"]
 PLAY.append(str(here / "../../read_try/feathers.pcm"))
 results = []

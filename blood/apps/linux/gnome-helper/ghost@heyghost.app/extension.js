@@ -5,6 +5,9 @@
 // - Where(): caret/pointer/focused window geometry, app_id/wm_class, workspace, and text-input metadata.
 // - BeginDictation(): returns focus generation, focused app_id/wm_class, text-input readiness,
 //   sensitive/password detection, and caret geometry; binds a sender-scoped lease.
+// - Around(generation): for the same sender, and under the same conditions as CommitText, the few letters
+//   next to the text cursor: [before, after], both empty when the app doesn't say. Otherwise null. Never of a
+//   password field.
 // - CommitText(generation, text): validates sender, unlocked/non-overview shell, matching generation,
 //   unchanged focus, and non-sensitive field, then commits UTF-8 text via Main.inputMethod.commit().
 // - CancelDictation(generation): invalidates the caller's active dictation generation.
@@ -18,6 +21,9 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 const NAME = 'app.heyghost.Helper';
 const PATH = '/app/heyghost/Helper';
 const MAX_COMMIT_BYTES = 65536;
+// Enough to see whether a sentence goes on, and no more.
+const LETTERS_BEFORE = 24;
+const LETTERS_AFTER = 8;
 
 // Clutter and IBus input purpose/hint constants.
 // GNOME Shell 50.1's misc/inputMethod.js does not map Clutter.InputContentPurpose.PIN into
@@ -41,6 +47,10 @@ const IFACE = `<node>
     <method name="BeginDictation">
       <arg type="s" direction="out" name="json"/>
     </method>
+    <method name="Around">
+      <arg type="t" name="generation"/>
+      <arg type="s" direction="out" name="json"/>
+    </method>
     <method name="CommitText">
       <arg type="t" name="generation"/>
       <arg type="s" name="text"/>
@@ -61,7 +71,7 @@ export default class GhostDesktop extends Extension {
         this._signals = [];
 
         // The same geometry signal GNOME uses for its on-screen keyboard.
-        // Forget the last position on focus change. Never request surrounding text.
+        // Forget the last position on focus change.
         this._connect(Main.inputMethod, 'cursor-location-changed', (_im, rect) => {
             this._caret = [rect.get_x(), rect.get_y(), rect.get_height()].map(Math.round);
         });
@@ -286,22 +296,43 @@ export default class GhostDesktop extends Extension {
         invocation.return_value(new GLib.Variant('(s)', [payload]));
     }
 
+    // Whether the one who asks began this dictation, and everything is still as it was then.
+    _isTheirs(gen, sender) {
+        const im = Main.inputMethod;
+        const active = this._active;
+        return Boolean(
+            active && sender && active.sender === sender &&
+            gen === active.generation && gen === this._generation &&
+            im?.currentFocus && im.currentFocus === active.focus &&
+            global.display.get_focus_window() === active.window &&
+            !this._isLockedOrOverview() && !this._isSensitive(im),
+        );
+    }
+
+    AroundAsync([generation], invocation) {
+        const theirs = this._isTheirs(Number(generation), invocation.get_sender());
+        let around = theirs ? ['', ''] : null;
+        // GNOME keeps what the app itself says about its text cursor, and forgets it when the field changes.
+        const [text, cursor, anchor] = Main.inputMethod?.getSurroundingText?.() ?? [];
+        if (theirs && typeof text === 'string') {
+            const letters = Array.from(text);
+            // What is selected gets replaced.
+            const from = Math.min(cursor, anchor);
+            const to = Math.max(cursor, anchor);
+            around = [
+                letters.slice(Math.max(from - LETTERS_BEFORE, 0), from).join(''),
+                letters.slice(to, to + LETTERS_AFTER).join(''),
+            ];
+        }
+        invocation.return_value(new GLib.Variant('(s)', [JSON.stringify(around)]));
+    }
+
     CommitTextAsync([generation, text], invocation) {
         const sender = invocation.get_sender();
-        const im = Main.inputMethod;
-        const w = global.display.get_focus_window();
         const gen = Number(generation);
-
         const validText = typeof text === 'string' && text.length > 0 && text.length <= MAX_COMMIT_BYTES;
-        const active = this._active;
-        const sameSender = Boolean(active && sender && active.sender === sender);
-        const sameGen = Boolean(active && gen === active.generation && gen === this._generation);
-        const sameFocus = Boolean(active && im?.currentFocus && im.currentFocus === active.focus);
-        const sameWindow = Boolean(active && w === active.window);
-
-        if (!validText || !sameSender || !sameGen || !sameFocus || !sameWindow ||
-            this._isLockedOrOverview() || this._isSensitive(im)) {
-            if (sameSender && !sameGen)
+        if (!validText || !this._isTheirs(gen, sender)) {
+            if (this._active?.sender === sender && gen !== this._generation)
                 this._clearActive();
             invocation.return_value(new GLib.Variant('(b)', [false]));
             return;
@@ -309,7 +340,7 @@ export default class GhostDesktop extends Extension {
 
         let committed = false;
         try {
-            im.commit(text);
+            Main.inputMethod.commit(text);
             committed = true;
         } catch {
             committed = false;

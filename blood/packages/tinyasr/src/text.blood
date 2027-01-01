@@ -11,6 +11,36 @@ priv fn first_char(s: str) -> u32 {
 }
 
 
+/// What a piece has in front when it begins a word.
+priv const BEGINS: str = "\u{2581}"
+
+/// Text to pieces, the longest that fits first. The model might cut it otherwise, but this is close enough to tell it what came
+/// before.
+pub fn pieces_of(pieces: [str], text: str) -> Vec<u64> {
+    let all = ""
+    for w in text.split(" ") { if !w.is_empty() { all.push("$BEGINS$w") } }
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    while at < all.len() {
+        let rest = all[at..all.len()]
+        let (best, size): (u64, u64) = (0, 0)
+        for id in 0..pieces.len() {
+            if pieces[id].len() > size && rest.starts_with(pieces[id]) {
+                best = id
+                size = pieces[id].len()
+            }
+        }
+        if size > 0 { out.push(best) } else {
+            // A letter the model doesn't know.
+            let first = ""
+            for c in rest.chars() { if first.is_empty() { first.push_char(c) } }
+            size = first.len()
+        }
+        at += size
+    }
+    out
+}
+
 /// The pieces to words: a piece starting with U+2581 starts a word, any other sticks to the word before.
 pub fn words_of(pieces: [str], toks: [u64]) -> Vec<str> {
     let out: Vec<str> = []

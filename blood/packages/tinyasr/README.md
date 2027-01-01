@@ -6,7 +6,7 @@ models. No C library, no graphics card, no internet.
 ```blood
 let m = tinyasr.Model.load(file, "en")?       // a .tzf file, unpacked, and one of its languages
 let spent = tinyasr.Spent {}
-let text = m.read(sound, mut spent)           // 16 kHz, one channel, from -1 to 1
+let text = m.read(sound, mut spent).words     // 16 kHz, one channel, from -1 to 1
 ```
 
 A dictation of any length is read while it goes on:
@@ -25,6 +25,14 @@ To show words while someone still talks, read the open stretch too, at best in a
 if d.glimpse(false) is .Some(g) {             // when there is something new, every 0.3 s at most
     d.glimpsed(g.stretch, g.end, m.read(g.sound, mut spent))
     show(d.so_far())                          // its last words may still change
+}
+```
+
+The model takes everything for a whole sentence, so the first word gets a capital. When it goes into the middle of one, ask:
+
+```blood
+if d.opening is .Some(o) && m.is_small(o, "I think that") {   // after `finish`. Names and German nouns aren't
+    // give it a small letter
 }
 ```
 

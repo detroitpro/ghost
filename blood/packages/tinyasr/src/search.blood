@@ -205,6 +205,26 @@ priv fn joined(ep: [f32], i: u64, rs: [Reading]) -> Vec<f32> {
     h
 }
 
+/// One moment of `enc`, to be weighed again later.
+pub fn Speller.moment(s: Speller, enc: [f32], at: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let n = s.heard.n_in
+    s.heard.times(enc[at * n..(at + 1) * n], 1, n)
+}
+
+/// How likely each piece is in this moment, after the pieces `before`.
+pub fn Speller.expects(s: Speller, before: [u64], moment: [f32]) -> Vec<(u64, f32)> needs { std.tasks.Tasks } {
+    let known = Known { parts: Map.new() }
+    let rs = s.start(mut known)
+    for id in before {
+        rs[0].toks.push(Heard { id, at: 0 })
+        rs[0].pending = true
+        s.catch_up(mut rs, mut known)
+    }
+    let fits = s.next.times(joined(moment, 0, rs), 1, s.next.n_in)
+    log_shares(mut fits.view_of_mut())
+    [(s.ids[k], std.f32.exp(fits[k])) for k in 0..s.ids.len()]
+}
+
 /// The best reading of `t` moments of `enc`, following `beam` readings at once.
 pub fn Speller.search(s: Speller, enc: [f32], t: u64, beam: u64) -> Vec<Heard> needs { std.tasks.Tasks } {
     if t == 0 { return [] }

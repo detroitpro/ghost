@@ -41,6 +41,9 @@ Ghost looks for a new version once a day and asks before it takes one.
 - Where Ghost can't write, the words are on your clipboard. Without GNOME's helper that is also so for letters such as ß, é or ж. In password fields it does nothing at all.
 - **The bubble shows your words while you talk.** They may still change until you let go.
 - "Um", "uh" and stutters are left out.
+- **In the middle of a sentence your words fit in:** with a space, and without a capital or a full stop that doesn't belong there.
+  For that Ghost looks at the 24 letters before the cursor and the 8 after it, at the moment it writes, and forgets them. It never
+  does in a password field. Terminals don't tell, so there it can't.
 - Music pauses and the speaker is muted while you talk.
 
 **Ghost** in the menu opens its window. Teach it names it gets wrong, give it short words for long texts, find what you said

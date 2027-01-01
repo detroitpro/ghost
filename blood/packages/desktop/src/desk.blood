@@ -95,6 +95,12 @@ pub fn ask_typing(app: str, parent: str, lines: std.sync.Shared<std.sync.Mutex<L
     lines.with_mutex { mut l => l.keep_typing(answer) }
 }
 
+/// The text field on the accessibility bus. Written as in `field`: the name on the bus, then the path.
+priv fn node(of: ghost.Field) -> Option<Node> {
+    let at = of.place.find("/") catch { std.NotFound { .. } => return .None }
+    .Some(Node { bus: of.place[0..at].clone(), path: of.place[at..of.place.len()].clone() })
+}
+
 priv fn field(what: Focus, app: str, window: Option<u64>, secret: bool) -> ghost.Field {
     ghost.Field { place: if what is .Text(node) { "${node.bus}${node.path}" } else { "" }, app: app.clone(),
         window: if window is .Some(w) { "$w" } else { "" }, secret: secret || what is .Password }
@@ -121,10 +127,18 @@ pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
             .None => field(what, "", .None, false),
         }
     }
-    fn filling(of: ghost.Field) -> Option<ghost.Filling> {
-        // Written as in `field` below: the name on the bus, then the path.
-        let at = of.place.find("/") catch { std.NotFound { .. } => return .None }
-        filling(Node { bus: of.place[0..at].clone(), path: of.place[at..of.place.len()].clone() })
+    fn filling(of: ghost.Field) -> Option<ghost.Filling> { filling(node(of)?) }
+    fn around(of: ghost.Field) -> Option<ghost.Around> {
+        if node(of) is .Some(n) && around(n) is .Some(a) { return .Some(a) }
+        // Web pages mostly tell only GNOME.
+        lines.with_mutex { mut l =>
+            let a = l.aim.clone()?
+            let said = (l.heard(try beside(mut l.session, a)) ?? .None)?
+            if said.is_some() { return said }
+            l.aim = l.aim_again(a)
+            let b = l.aim.clone()?
+            (l.heard(try beside(mut l.session, b)) ?? .None) ?? .None
+        }
     }
     fn write(words: ghost.Words) -> bool {
         lines.with_mutex { mut l =>
@@ -134,15 +148,8 @@ pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
                 return false
             }
             if l.heard(try commit(mut l.session, a, words.reveal().to_owned())) ?? false { return true }
-            // The helper lets go at the slightest change, and some apps announce the same field again and again. The rules
-            // were checked a moment ago, so when it is still the same window, aim once more and write.
-            let .Some(b) = l.heard(try aim(mut l.session)) ?? .None else { return false }
-            let same = b.has_text_input && !b.sensitive && b.app() == a.app() && b.window == a.window
-            let written = same && (l.heard(try commit(mut l.session, b, words.reveal().to_owned())) ?? false)
-            // Each announcement counts one up, and aiming again does too.
-            let again = b.generation - std.num.min(b.generation, a.generation + 1)
-            l.note = "${b.app()} announced its text field again, $again times. ${if written { "The second aim wrote" } else { "The second aim didn't write either" }}"
-            written
+            let .Some(b) = l.aim_again(a) else { return false }
+            l.heard(try commit(mut l.session, b, words.reveal().to_owned())) ?? false
         }
     }
     fn open_keys() fails { ghost.Trouble } {
@@ -171,6 +178,17 @@ pub layer Linux(lines: std.sync.Shared<std.sync.Mutex<Lines>>): ghost.Desk
 priv fn Lines.keep_typing(mut l: Lines, answer: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let _ = std.mem.replace(mut l.typing, .Some(std.Redacted.new(answer.clone())))
     let _ = l.heard(try remember(mut l.session, typing_of(l.app), std.Redacted.new(answer.clone())))
+}
+
+/// The helper lets go at the slightest change, and some apps announce the same field again and again. The rules were checked a
+/// moment ago, so when it is still the same window, it may aim once more.
+priv fn Lines.aim_again(mut l: Lines, a: Aim) -> Option<Aim> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let b = (l.heard(try aim(mut l.session)) ?? .None)?
+    // Each announcement counts one up, and aiming again does too.
+    let again = b.generation - std.num.min(b.generation, a.generation + 1)
+    let same = b.has_text_input && !b.sensitive && b.app() == a.app() && b.window == a.window
+    l.note = "${b.app()} announced its text field again, $again times. ${if same { "Aimed once more" } else { "It isn't the same one any more" }}"
+    if same { .Some(b) } else { .None }
 }
 
 /// What came back, and a note when the line itself is broken.

@@ -4,6 +4,7 @@ import subprocess
 import time
 
 from stage import (
+    FITS,
     INK,
     PALE,
     PLAY,
@@ -102,6 +103,12 @@ check(
 check("and free again after", until(lambda: not press("cancel", True), 2))
 
 focus("text")
+tell_fields("begun")
+end, _ = dictate()
+there = until(lambda: held()["text"] == FITS, 1)
+check("in the middle of a sentence they fit in", there, end, held())
+
+focus("text")
 end, _ = dictate(lambda: tell_fields("restless"))
 there = until(lambda: held()["text"].startswith("Many people"), 2)
 check("a field that announces itself again still gets the words", there, end, held())
@@ -185,10 +192,15 @@ for n in (1, 2):
         held(),
     )
     print(f"     {took:.2f} s after the key was let go")
+focus("text", helped=False)
+tell_fields("begun")
+end, _ = dictate()
+there = until(lambda: held()["text"] == FITS, 5)
+check("typed words fit into a sentence too", there, end, held())
 asked = typing()
 check(
     "the permission to type is remembered in the keyring",
-    asked == ["typing, token none", "typing, token token-1", "typing, token token-2"],
+    asked == ["typing, token none", *(f"typing, token token-{n}" for n in (1, 2, 3))],
     asked,
 )
 

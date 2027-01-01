@@ -43,6 +43,8 @@ pub service Listener {
     fn finish() -> Words fails { Trouble };
     /// Closes the microphone and forgets everything. Does nothing when it is closed.
     fn stop();
+    /// Whether the first word of what was just finished begins with a small letter when it comes after these words.
+    fn is_small(after: str) -> bool;
 }
 
 /// What has the keyboard. Any part may be empty: many programs don't say.
@@ -73,6 +75,8 @@ pub service Desk {
     fn field() -> Field;
     /// How full this field is right now. `.None` when it doesn't say, as in most web pages.
     fn filling(of: Field) -> Option<Filling>;
+    /// The letters next to this field's cursor. `.None` when it doesn't say.
+    fn around(of: Field) -> Option<Around>;
     /// Writes everything at the cursor at once. False when that can't be done here. Then nothing was written.
     fn write(words: Words) -> bool;
     /// Opens a keyboard of our own. The first time the desktop asks the user, so a lot can change meanwhile.

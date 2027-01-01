@@ -1,0 +1,14 @@
+/// A window to compare two ways of showing words while someone talks: reading again and again, and the model's live mode.
+Package {
+    name: "live_try"
+    entry: "live_try.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "look", caps: [] }
+        Dep { name: "text.font", source: .Blood }
+        Dep { name: "pulse", caps: [.Clock, .Env, .Fs, .Net] }
+        Dep { name: "tinyasr", caps: [.Scheduler] }
+        Dep { name: "window", caps: [.Env, .Fs, .Net] }
+        Dep { name: "x11", caps: [.Env, .Fs, .Net] }
+    ]
+}

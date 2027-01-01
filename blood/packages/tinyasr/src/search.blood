@@ -302,3 +302,46 @@ priv fn Speller.by_length(s: Speller, lasts: Strips, ep: [f32], t: u64, beam: u6
     }
     best_of(done)
 }
+
+/// One reading that goes on with every new bit of sound. It takes the best piece at once and never goes back.
+pub struct Following { priv reading: Vec<Reading>, priv skip: u64, priv run: u64, priv passed: u64 }
+
+pub fn Speller.following(s: Speller) -> Following needs { std.tasks.Tasks } {
+    let known = Known { parts: Map.new() }
+    Following { reading: s.start(mut known), skip: 0, run: 0, passed: 0 }
+}
+
+/// All pieces heard so far.
+pub fn Following.heard(f: Following) -> Vec<Heard> { f.reading[0].toks.clone() }
+
+priv fn largest(x: [f32], from: u64) -> u64 {
+    let b = from
+    for k in from..x.len() { if x[k] > x[b] { b = k } }
+    b
+}
+
+/// Goes on with the next `t` moments of `enc`.
+pub fn Speller.follow(s: Speller, mut f: Following, enc: [f32], t: u64) needs { std.tasks.Tasks } {
+    let ep = s.heard.times(enc, t, s.heard.n_in)
+    let known = Known { parts: Map.new() }
+    let i = f.skip
+    while i < t {
+        let h = joined(ep, i, f.reading)
+        let k = largest(s.next.times(h, 1, s.next.n_in), 0)
+        // "Nothing" always moves on. Models without lengths stay until they hear nothing more.
+        let d: u64 = if s.lasts is .Some(l) { largest(l.times(h, 1, l.n_in), if k == 0 { 1 } else { 0 }) } else if k == 0 { 1 } else { 0 }
+        if k != 0 {
+            f.reading[0].toks.push(Heard { id: s.ids[k], at: f.passed + i })
+            f.reading[0].pending = true
+            s.catch_up(mut f.reading, mut known)
+        }
+        f.run = if k != 0 && d == 0 { f.run + 1 } else { 0 }
+        if f.run >= MAX_AT_ONCE {
+            d = 1
+            f.run = 0
+        }
+        i += d
+    }
+    f.skip = i - t
+    f.passed += t
+}

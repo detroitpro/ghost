@@ -21,6 +21,8 @@ priv const MORE: u64 = 10
 priv const QUIET: u64 = 5
 /// A glimpse has all of what was said when it goes on for 0.13 s after the last of it.
 priv const AFTER: u64 = 4
+/// Samples in one moment of what was heard.
+priv const MOMENT: u64 = 640
 
 /// The open stretch as it was at one moment, to be read while it still goes on.
 pub struct Glimpse {
@@ -28,10 +30,22 @@ pub struct Glimpse {
     /// Which stretch this is, and up to which chunk of it the sound goes.
     pub stretch: u64
     pub end: u64
+    /// Which chunk of the whole dictation each chunk of `sound` was.
+    priv chunks: Vec<u64>
+}
+
+/// When something heard in the glimpse was in the whole dictation (25 a second).
+pub fn Glimpse.moment(g: Glimpse, at: u64) -> u64 { moment_in(g.chunks, at) }
+
+priv fn moment_in(chunks: [u64], at: u64) -> u64 {
+    if chunks.len() == 0 { return 0 }
+    let sample = at * MOMENT
+    let k = std.num.min(sample / CHUNK, chunks.len() - 1)
+    (chunks[k] * CHUNK + std.num.min(sample - k * CHUNK, CHUNK)) / MOMENT
 }
 
 /// What was read in a glimpse.
-priv struct Seen { end: u64, words: str }
+priv struct Seen { end: u64, words: str, last: Option<u64> }
 
 /// Where the sound stands. The sound itself is kept until its stretch is read.
 pub struct Dictation {
@@ -48,6 +62,8 @@ pub struct Dictation {
     /// Up to where the newest glimpse of the open stretch went, and what was read in the newest that came back.
     priv looked: u64 = 0
     priv seen: Option<Seen> = .None
+    /// When the last word of `text` ended.
+    priv last: Option<u64> = .None
 }
 
 pub fn Dictation.new() -> Dictation {
@@ -76,6 +92,9 @@ pub fn Dictation.so_far(d: Dictation) -> str {
     if d.text.is_empty() { open } else { "${d.text} $open" }
 }
 
+/// When the last word of `so_far` ended (25 moments a second).
+pub fn Dictation.last_word(d: Dictation) -> Option<u64> { if d.seen is .Some(s) && s.last.is_some() { s.last } else { d.last } }
+
 /// The open stretch, if it is worth reading right now. Someone else can do that meanwhile, and `glimpsed` takes the words.
 /// Who is `tired` only wants to know when someone stopped speaking.
 pub fn Dictation.glimpse(mut d: Dictation, tired: bool) -> Option<Glimpse> {
@@ -92,12 +111,13 @@ pub fn Dictation.glimpse(mut d: Dictation, tired: bool) -> Option<Glimpse> {
     let stopped = quiet >= QUIET && missed > 0
     if all < 2 * QUIET || !(stopped || (!tired && new >= MORE)) { return .None }
     d.looked = n
-    .Some(Glimpse { sound: without_silence(d.sound[0..n * CHUNK], d.speech), stretch: d.stretch, end: n })
+    let first = d.heard - n
+    .Some(Glimpse { sound: without_silence(d.sound[0..n * CHUNK], d.speech), stretch: d.stretch, end: n, chunks: [first + i for i in kept_chunks(d.speech)] })
 }
 
-/// Takes what was read in a glimpse. Too late for a stretch that is over.
-pub fn Dictation.glimpsed(mut d: Dictation, stretch: u64, end: u64, words: str) {
-    if stretch == d.stretch { d.seen = .Some(Seen { end, words: words.clone() }) }
+/// Takes what was read in a glimpse, and when the last word of it was. Too late for a stretch that is over.
+pub fn Dictation.glimpsed(mut d: Dictation, stretch: u64, end: u64, words: str, last: Option<u64>) {
+    if stretch == d.stretch { d.seen = .Some(Seen { end, words: words.clone(), last }) }
 }
 
 /// Whether this glimpse has all that was said, so that waiting for it is better than reading again.
@@ -151,13 +171,22 @@ priv fn Dictation.read_until(mut d: Dictation, m: Model, end: u64) needs { std.t
     let to = std.num.min(end * CHUNK, d.sound.len())
     let known = std.num.min(end, d.speech.len())
     let known_words: Option<str> = .None
-    if d.seen.take() is .Some(s) && silent(d.speech, s.end, known) { known_words = .Some(s.words.clone()) }
+    if d.seen.take() is .Some(s) && silent(d.speech, s.end, known) {
+        known_words = .Some(s.words.clone())
+        if s.last.is_some() { d.last = s.last }
+    }
     d.stretch += 1
     d.looked = 0
     let kept = if known_words.is_some() { [] } else { without_silence(d.sound[0..to], d.speech[0..known]) }
     if kept.len() > 0 || known_words.is_some() {
         let spent = Spent {}
-        let words = known_words ?? m.read(kept, mut spent)
+        let words = known_words.clone() ?? ""
+        if known_words.is_none() {
+            let pieces = m.pieces_in(kept, mut spent)
+            words = m.text_of(pieces)
+            let first = d.heard - d.speech.len()
+            if last_moment(pieces) is .Some(at) { d.last = .Some(moment_in([first + i for i in kept_chunks(d.speech[0..known])], at)) }
+        }
         if !words.is_empty() {
             if !d.text.is_empty() { d.text.push(" ") }
             d.text.push(words)
@@ -167,32 +196,40 @@ priv fn Dictation.read_until(mut d: Dictation, m: Model, end: u64) needs { std.t
     d.speech = d.speech[known..d.speech.len()].to_vec()
 }
 
-/// The sound without its long silences. Empty when nobody speaks in it.
-priv fn without_silence(sound: [f32], speech: [bool]) -> Vec<f32> {
+/// The chunks that stay when long silences go. Empty when nobody speaks.
+priv fn kept_chunks(speech: [bool]) -> Vec<u64> {
     let n = speech.len()
+    let out: Vec<u64> = []
     let first: u64 = 0
     while first < n && !speech[first] { first += 1 }
-    // Sound too short for the detector could still be a word.
-    if first == n { return if n < 3 { sound.to_vec() } else { [] } }
+    if first == n { return out }
     let last = n - 1
     while !speech[last] { last -= 1 }
-    let out: Vec<f32> = Vec.with_capacity(sound.len())
     let i = if first > AROUND { first - AROUND } else { 0 }
     let stop = std.num.min(last + 1 + AROUND, n)
     while i < stop {
         let run: u64 = 0
         while i + run < stop && !speech[i + run] { run += 1 }
-        let skip = if run > 2 * INSIDE { run - 2 * INSIDE } else { 0 }
-        let take = if run == 0 { 1 } else if skip > 0 { INSIDE } else { run }
-        for x in sound[i * CHUNK..(i + take) * CHUNK] { out.push(x) }
-        i += take
-        if skip > 0 {
-            i += skip
-            for x in sound[i * CHUNK..(i + INSIDE) * CHUNK] { out.push(x) }
-            i += INSIDE
+        if run <= 2 * INSIDE {
+            for k in i..i + std.num.max(run, 1) { out.push(k) }
+        } else {
+            for k in i..i + INSIDE { out.push(k) }
+            for k in i + run - INSIDE..i + run { out.push(k) }
         }
+        i += std.num.max(run, 1)
     }
+    out
+}
+
+/// The sound without its long silences. Empty when nobody speaks in it.
+priv fn without_silence(sound: [f32], speech: [bool]) -> Vec<f32> {
+    let n = speech.len()
+    let chunks = kept_chunks(speech)
+    // Sound too short for the detector could still be a word.
+    if chunks.is_empty() { return if n < 3 { sound.to_vec() } else { [] } }
+    let out: Vec<f32> = Vec.with_capacity(sound.len())
+    for k in chunks { for x in sound[k * CHUNK..(k + 1) * CHUNK] { out.push(x) } }
     // The last bit isn't a whole chunk, and may hold the end of a word.
-    if stop == n { for x in sound[n * CHUNK..sound.len()] { out.push(x) } }
+    if chunks[chunks.len() - 1] + 1 == n { for x in sound[n * CHUNK..sound.len()] { out.push(x) } }
     out
 }

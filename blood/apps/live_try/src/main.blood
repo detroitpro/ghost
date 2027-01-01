@@ -1,0 +1,275 @@
+/// `live_try MODEL.tzf[:LANGUAGE] VOICE.onnx [MICROPHONE]`: someone talks and sees two ways of showing words while they do, side by
+/// side. On the left what Ghost does: it reads everything again and again. On the right the model's own live mode hears each bit
+/// once, and everything is read again only in a pause. Nothing is saved or typed.
+///
+/// `live_try MODEL.tzf[:LANGUAGE] VOICE.onnx --file SOUND.pcm today|live`: one of the two by itself, with recorded sound (16 kHz, 16
+/// bits) as fast as someone talks, to measure it on a slower computer or on fewer cores.
+namespace live_try
+
+priv const MS: u64 = 1_000_000
+
+/// What the window asks of the ear.
+@derive(Copy, Eq, Show)
+pub enum Order { Start, Stop }
+
+/// From the microphone to the readers.
+pub enum Sound { Begin, Piece { samples: Vec<i16> }, End, Broken { why: str } }
+
+/// From a reader to the window. `live` says which one.
+pub struct News { live: bool, what: What }
+pub enum What {
+    Listening
+    /// What was read whole, and what only the live mode has heard yet.
+    Words { whole: str, newest: str }
+    /// All of it, when each word was said, and how long the reader was at work, in milliseconds.
+    Done { text: str, said: Vec<tinyasr.Timed>, work: u64 }
+    Broken { why: str }
+}
+
+pub struct Look { turn: u64, glimpse: tinyasr.Glimpse }
+pub struct Seen { turn: u64, stretch: u64, end: u64, words: str, last: Option<u64>, said: Vec<tinyasr.Timed>, took: u64 }
+
+/// What one reader needs. There are two, and neither waits for the other.
+pub struct Side {
+    sounds: std.sync.Channel<Sound>
+    looks: std.sync.Channel<Look>
+    seen: std.sync.Channel<Seen>
+}
+
+pub struct Wires {
+    orders: std.sync.Channel<Order>
+    today: Side
+    live: Side
+    news: std.sync.Channel<News>
+    loud: std.sync.Shared<std.sync.Atomic<u32>>
+}
+
+priv fn Side.new() -> Side { Side { sounds: std.sync.Channel.unbounded(), looks: std.sync.Channel.unbounded(), seen: std.sync.Channel.unbounded() } }
+
+priv fn Side.release(move s: Side) {
+    let Side { sounds, looks, seen } = move s
+    std.sync.Channel.release(move sounds)
+    std.sync.Channel.release(move looks)
+    std.sync.Channel.release(move seen)
+}
+
+priv fn Wires.new() -> Wires {
+    Wires { orders: std.sync.Channel.unbounded(), today: Side.new(), live: Side.new(), news: std.sync.Channel.unbounded(), loud: std.sync.Shared.new_atomic<u32>(0) }
+}
+
+priv fn Wires.release(move w: Wires) {
+    let Wires { orders, today, live, news, loud } = move w
+    std.sync.Channel.release(move orders)
+    Side.release(move today)
+    Side.release(move live)
+    std.sync.Channel.release(move news)
+    std.sync.Shared.release_atomic(move loud)
+}
+
+/// The same sound for both.
+priv fn Wires.give(w: Wires, s: Sound) {
+    let _ = w.today.sounds.send(s.clone())
+    let _ = w.live.sounds.send(s.clone())
+}
+
+/// Turn after turn, until the wire closes.
+priv fn listen(microphone: str, w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    while (try w.orders.recv()) is .Ok(order) {
+        if order == .Stop { continue }
+        if (try one_turn(microphone, w)) is .Err(e) { w.give(.Broken("No microphone: $e")) }
+    }
+    w.today.sounds.close()
+    w.live.sounds.close()
+}
+
+priv fn one_turn(microphone: str, w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { pulse.Error } {
+    let s = pulse.Sound.open("Ghost live test")?
+    defer pulse.Sound.close(move s)
+    let device = s.microphone(microphone)?
+    // As in Ghost: these arrays have the clean voice on their first channel.
+    let name = std.text.ascii_lower_str("${device.name} ${device.title}")
+    let array = device.channels > 1 && (name.contains("xvf3800") || name.contains("xvf3000") || name.contains("respeaker"))
+    s.listen(pulse.Listen { from: device.name.clone(), channel: if array { .Some(0) } else { .None } })?
+    let samples: Vec<i16> = []
+    if !s.hear(mut samples, 3000 * MS)? { fail .TimedOut }
+    w.give(.Begin)
+    while w.orders.try_recv() is .Err(.Empty) {
+        let loudest = samples.fold(0u32, { most, x => std.num.max(most, std.num.max(x.to_i32(), -x.to_i32()).to_u32()) })
+        w.loud.with { l => l.store(loudest, .Relaxed) }
+        w.give(.Piece(std.mem.take(mut samples)))
+        if !s.hear(mut samples, 3000 * MS)? { fail .Gone }
+    }
+    w.give(.End)
+}
+
+/// Reads glimpses, as Ghost does.
+priv fn glance(m: tinyasr.Model, s: Side) needs { std.tasks.Tasks, std.sys.Clock } {
+    while (try s.looks.recv()) is .Ok(l) {
+        let begin = std.sys.Clock.now()
+        let spent = tinyasr.Spent {}
+        let pieces = m.pieces_in(l.glimpse.sound, mut spent)
+        let last: Option<u64> = if tinyasr.last_moment(pieces) is .Some(at) { .Some(l.glimpse.moment(at)) } else { .None }
+        // A whole reading knows best when a word was.
+        let said = [tinyasr.Timed { word: t.word.clone(), from: l.glimpse.moment(t.from), to: l.glimpse.moment(t.to) } for t in tinyasr.timed_words(m.pieces, pieces)]
+        let _ = s.seen.send(Seen { turn: l.turn, stretch: l.glimpse.stretch, end: l.glimpse.end, words: m.text_of(pieces), last, said, took: std.sys.Clock.now() - begin })
+    }
+}
+
+/// One of the two readers. The live one only looks at the whole in a pause, and has the live mode for the time between.
+priv fn read(m: tinyasr.Model, v: tinyasr.Vad, live: bool, side: Side, w: Wires) needs { std.tasks.Tasks, std.sys.Clock } {
+    let (d, s) = (tinyasr.Dictation.new(), tinyasr.Stream.new(m))
+    let (turn, rest, since, work): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let away = false
+    // When each word was said, in the stretches that are over and in the open one.
+    let (said, open, stretch): (Vec<tinyasr.Timed>, Vec<tinyasr.Timed>, u64) = ([], [], 0)
+    while (try side.sounds.recv()) is .Ok(sound) {
+        match sound {
+            .Begin => {
+                d = tinyasr.Dictation.new()
+                s = tinyasr.Stream.new(m)
+                turn += 1
+                rest = 0
+                work = 0
+                said = []
+                open = []
+                stretch = 0
+                let _ = w.news.send(News { live, what: .Listening })
+            },
+            .Piece(samples) => {
+                let x = [x.to_f32() / 32768.0 for x in samples]
+                d.add(v, x)
+                let begin = std.sys.Clock.now()
+                let changed = live && s.add(m, x)
+                while side.seen.try_recv() is .Ok(g) {
+                    away = false
+                    if g.turn != turn { continue }
+                    work += g.took
+                    rest = d.heard() + 2 * (d.heard() - std.num.min(since, d.heard()))
+                    d.glimpsed(g.stretch, g.end, g.words, g.last)
+                    changed = true
+                    if g.stretch != stretch { said.append_move(std.mem.take(mut open)) }
+                    stretch = g.stretch
+                    open = g.said.clone()
+                }
+                if d.read_ready(m) { changed = true }
+                work += std.sys.Clock.now() - begin
+                if !away && d.glimpse(live || d.heard() < rest) is .Some(g) {
+                    away = true
+                    since = d.heard()
+                    let _ = side.looks.send(Look { turn, glimpse: g })
+                }
+                if changed {
+                    let whole = d.so_far()
+                    let newest = if live { tinyasr.newest(tinyasr.timed_words(m.pieces, s.heard()), whole, d.last_word()) } else { "" }
+                    let _ = w.news.send(News { live, what: .Words { whole, newest } })
+                }
+            },
+            .End => {
+                if live { s.finish(m) }
+                said.append_move(std.mem.take(mut open))
+                let _ = w.news.send(News { live, what: .Done { text: d.finish(m), said: said.clone(), work: work / MS } })
+                turn += 1
+            },
+            .Broken(why) => { let _ = w.news.send(News { live, what: .Broken(why.clone()) }) },
+        }
+    }
+    side.looks.close()
+}
+
+/// One reader alone, and what came of it.
+priv fn measure(m: tinyasr.Model, v: tinyasr.Vad, sound: [u8], live: bool) needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let w = Wires.new()
+    defer Wires.release(move w)
+    if live { measure_side(m, v, sound, true, w.live, w) } else { measure_side(m, v, sound, false, w.today, w) }
+}
+
+priv fn measure_side(m: tinyasr.Model, v: tinyasr.Vad, sound: [u8], live: bool, side: Side, w: Wires)
+    needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let lane = Lane.new()
+    scope {
+        let reader = fork { read(m, v, live, side, w) }
+        let glancer = fork { glance(m, side) }
+        let begun = std.sys.Clock.now()
+        let _ = side.sounds.send(.Begin)
+        let n = sound.len() / 640
+        for i in 0..n {
+            let due = begun + (i + 1) * 20 * MS
+            let now = std.sys.Clock.now()
+            if now < due { std.sys.Clock.sleep(std.time.Duration { ns: (due - now).to_i64() }) }
+            let _ = side.sounds.send(.Piece([std.bytes.load_u16_le(sound, i * 640 + 2 * j).to_i16() for j in 0..320u64]))
+            while w.news.try_recv() is .Ok(news) {
+                if news.what is .Words { whole, newest } { lane.show("$whole $newest", (std.sys.Clock.now() - begun) / MS) }
+            }
+        }
+        let _ = side.sounds.send(.End)
+        while (try w.news.recv()) is .Ok(news) {
+            match news.what {
+                .Words { whole, newest } => lane.show("$whole $newest", (std.sys.Clock.now() - begun) / MS),
+                .Done { text, said, work } => {
+                    lane.work = work
+                    lane.talk = n * 20
+                    let waits = lane.waits(text, said)
+                    let k = waits.len()
+                    std.sys.Stdio.eprintln("${if live { "live" } else { "today" }}: ${lane.says()} Of $k words half are there after ${waits[k / 2]} ms, 9 of 10 after ${waits[k * 9 / 10]} ms")
+                    break
+                },
+                _ => {},
+            }
+        }
+        side.sounds.close()
+        std.tasks.Task.join_ok(move reader)
+        std.tasks.Task.join_ok(move glancer)
+    }
+}
+
+priv fn language(arg: str) -> (str, str) {
+    let at = arg.find(".tzf:") catch { std.NotFound { .. } => return (arg.clone(), "") }
+    (arg[0..at + 4].clone(), arg[at + 5..arg.len()].clone())
+}
+
+priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError, tinyasr.TzfError, tinyasr.VadError, x11.Error } {
+    let (file, tongue) = language(args.get_cloned(0) ?? "")
+    let m = tinyasr.Model.load(std.sys.Fs.read(file)?, tongue)?
+    let v = tinyasr.Vad.load(std.sys.Fs.read(args.get_cloned(1) ?? "")?)?
+    let microphone = args.get_cloned(2) ?? ""
+    if microphone == "--file" {
+        measure(m, v, std.sys.Fs.read(args.get_cloned(3) ?? "")?, args.get_cloned(4) == .Some("live"))
+        return
+    }
+    let w = Wires.new()
+    defer Wires.release(move w)
+    scope {
+        let ear = fork { listen(microphone, w) }
+        let today = fork { read(m, v, false, w.today, w) }
+        let live = fork { read(m, v, true, w.live, w) }
+        let (one, other) = (fork { glance(m, w.today) }, fork { glance(m, w.live) })
+        let result = try show(w)
+        w.orders.close()
+        std.tasks.Task.join_ok(move ear)
+        std.tasks.Task.join_ok(move today)
+        std.tasks.Task.join_ok(move live)
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move other)
+        if result is .Err(e) { fail e.clone() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let why = ""
+        // Tasks side by side may not read the real environment, so they get a copy.
+        let (args, environment) = (std.os.args(), std.sys.Env.snapshot())
+        provide { std.sys.Env.Fixed(move environment) } { try { run(args)? } catch {
+            std.sys.IoError { kind, path } => why = "$kind $path",
+            tinyasr.TzfError { message } | tinyasr.VadError { message } => why = message.clone(),
+            x11.Error.Missing(what) | x11.Error.Broken(what) => why = what.clone(),
+            x11.Error.NoDisplay | x11.Error.Refused { .. } => why = "no screen",
+        } }
+        if !why.is_empty() {
+            std.sys.Stdio.eprintln("live_try: $why")
+            return 1
+        }
+        0
+    }
+}

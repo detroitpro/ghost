@@ -8,6 +8,9 @@ pub struct Model {
     pub pieces: Vec<str>
     /// The quotation marks of the language. The model itself writes « and ».
     pub quotes: Vec<str>
+    /// Live: how many rows (50 a second) it takes at once, and how many it looks back.
+    pub chunk: u64
+    pub left: u64
 }
 
 /// Loads a model file (`.tzf`, already unpacked) for one of its languages: a code such as "en". A model never guesses the
@@ -26,7 +29,8 @@ pub fn Model.load(file: [u8], tongue: str) -> Model fails { TzfError } {
     }
     // English has its own. The others keep what the model writes, unless the file says something else.
     let quotes: Vec<str> = if marks.len() == 2 { marks } else if (codes.get_cloned(k) ?? "en") == "en" { ["\"", "\""] } else { ["«", "»"] }
-    Model { encoder: Encoder.load(mut t, k)?, speller: Speller.load(mut t, k)?, front: Fbank.new(), pieces: t.pieces.clone(), quotes }
+    Model { encoder: Encoder.load(mut t, k)?, speller: Speller.load(mut t, k)?, front: Fbank.new(), pieces: t.pieces.clone(), quotes,
+        chunk: t.setting("chunk", 16).to_u64(), left: t.setting("left_context", 128).to_u64() }
 }
 
 /// Silence after the sound, so that the last word is finished: 0.8 s, as the original does.
@@ -37,19 +41,25 @@ priv const TAIL: u64 = 12800
 pub struct Spent { pub features: u64 = 0, pub encoder: u64 = 0, pub words: u64 = 0 }
 
 /// Reads up to about 20 seconds of sound at 16 kHz, in one go.
-pub fn Model.read(m: Model, sound: [f32], mut spent: Spent) -> str needs { std.tasks.Tasks } {
+pub fn Model.read(m: Model, sound: [f32], mut spent: Spent) -> str needs { std.tasks.Tasks } { m.text_of(m.pieces_in(sound, mut spent)) }
+
+/// The same, but each piece with the moment it was heard.
+pub fn Model.pieces_in(m: Model, sound: [f32], mut spent: Spent) -> Vec<Heard> needs { std.tasks.Tasks } {
     let begin = std.perf.now_ns()
     let x: Vec<f32> = Vec.with_capacity(sound.len() + TAIL)
     for v in sound { x.push(v) }
     for _ in 0..TAIL { x.push(0.0) }
     let t = fbank_frames(x.len())
-    if t < 16 { return "" }
+    if t < 16 { return [] }
     let f = m.front.all(x)
     let ready = std.perf.now_ns()
     let (enc, te) = m.encoder.encode(f, t)
     let heard = std.perf.now_ns()
-    let ids: Vec<u64> = []
-    for h in m.speller.search(enc, te, 4) { ids.push(h.id) }
+    let pieces = m.speller.search(enc, te, 4)
     spent = Spent { features: ready - begin, encoder: heard - ready, words: std.perf.now_ns() - heard }
-    std.text.join(words_of(m.pieces, ids), " ").replace("«", m.quotes[0]).replace("»", m.quotes[1])
+    pieces
+}
+
+pub fn Model.text_of(m: Model, heard: [Heard]) -> str {
+    std.text.join(words_of(m.pieces, [h.id for h in heard]), " ").replace("«", m.quotes[0]).replace("»", m.quotes[1])
 }

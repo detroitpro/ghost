@@ -1,5 +1,6 @@
-/// The encoder: sound features in, what was heard 25 times a second out. A Zipformer2 without streaming: a front
-/// end that halves the time steps, six stacks of layers at different speeds and widths, and a last step down.
+/// The encoder: sound features in, what was heard 25 times a second out. A Zipformer2: a front end that halves the
+/// time steps, six stacks of layers at different speeds and widths, and a last step down. It takes a sound whole, or
+/// bit by bit while it goes on (stream.blood).
 ///
 /// Ported from TinyASR's model.rs by way of tinyasr.blood, whose version this follows step by step. The
 /// arithmetic is in dense.blood.
@@ -14,6 +15,23 @@ priv const TOGETHER: u64 = 16
 priv fn softmax_vec(move b: Vec<f32>) -> Vec<f32> {
     softmax(mut b.view_of_mut())
     b
+}
+
+/// What a layer keeps of the sound before, when sound comes bit by bit: the last rows of everything it looks back at.
+priv struct Behind { keys: Vec<f32>, nonlin: Vec<f32>, first: Vec<f32>, second: Vec<f32>, conv1: Vec<f32>, conv2: Vec<f32> }
+
+/// How far a stack looks back: `left` rows before the new ones, of which the first `blank` hold nothing yet.
+@derive(Copy)
+priv struct Back { left: u64, blank: u64 }
+
+/// The kept rows and then the new ones. As many rows as before are kept for the next time.
+priv fn after_kept(mut kept: Vec<f32>, move new: Vec<f32>) -> Vec<f32> {
+    let n = kept.len()
+    if n == 0 { return new }
+    let all = std.mem.take(mut kept)
+    all.append_move(move new)
+    kept = all[all.len() - n..all.len()].to_vec()
+    all
 }
 
 priv fn Strips.rows(l: Strips, x: [f32], rows: u64) -> Vec<f32> needs { std.tasks.Tasks } { l.times(x, rows, l.n_in) }
@@ -74,31 +92,36 @@ priv fn FeedForward.add_to(f: FeedForward, mut x: Vec<f32>, t: u64) needs { std.
 
 pub struct AttnWeights { pub in_proj: Strips, pub pos: Strips, pub heads: u64, pub qd: u64, pub pd: u64 }
 
-/// How much every moment listens to every other one: heads x t x t, each row adding up to 1. `pe` describes the
-/// distances -(t-1) to t-1.
-priv fn AttnWeights.apply(a: AttnWeights, x: [f32], t: u64, pe: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+/// How much every new moment listens to every kept and new one: heads x t x (left + t), each row adding up to 1. `pe`
+/// describes the distances -(left + t - 1) to t - 1.
+priv fn AttnWeights.apply(a: AttnWeights, x: [f32], t: u64, pe: [f32], mut kept: Vec<f32>, back: Back) -> Vec<f32> needs { std.tasks.Tasks } {
     let h = a.heads
     let qd = a.qd
     let pd = a.pd
     let y = a.in_proj.rows(x, t)
     let w = a.in_proj.n_out
-    let np = 2 * t - 1
+    let new: Vec<f32> = Vec.with_capacity(t * h * qd)
+    for i in 0..t { for v in y[i * w + h * qd..i * w + 2 * h * qd] { new.push(v) } }
+    let k = after_kept(mut kept, move new)
+    let tk = back.left + t
+    let np = tk + t - 1
     let p = a.pos.rows(pe, np)
     // The same numbers turned round, so that the distances for one row lie next to each other.
     let far: Vec<f32> = Vec.filled(np * h * pd, 0.0f32)
     for n in 0..np { for c in 0..h * pd { far[c * np + n] = p[n * h * pd + c] } }
-    let all: Vec<f32> = Vec.with_capacity(h * t * t)
+    let all: Vec<f32> = Vec.with_capacity(h * t * tk)
     for hh in 0..h {
-        let keys = Strips.build(t, qd, [], { j, c => y[j * w + h * qd + hh * qd + c] })
+        let keys = Strips.build(tk, qd, [], { j, c => k[(j * h + hh) * qd + c] })
         let out = keys.times(y[hh * qd..y.len()], t, w)
-        std.tasks.par_for_chunks_mut(mut out.view_of_mut(), TOGETHER * t) { at, part =>
-            for r in 0..part.len() / t {
+        std.tasks.par_for_chunks_mut(mut out.view_of_mut(), TOGETHER * tk) { at, part =>
+            for r in 0..part.len() / tk {
                 let i = at * TOGETHER + r
                 for c in 0..pd {
                     let from = (hh * pd + c) * np + t - 1 - i
-                    add_times(mut part[r * t..(r + 1) * t], far[from..from + t], y[i * w + 2 * h * qd + hh * pd + c])
+                    add_times(mut part[r * tk..(r + 1) * tk], far[from..from + tk], y[i * w + 2 * h * qd + hh * pd + c])
                 }
-                softmax(mut part[r * t..(r + 1) * t])
+                for j in 0..back.blank { part[r * tk + j] = -1000.0 }
+                softmax(mut part[r * tk..(r + 1) * tk])
             }
         }
         all.append_move(move out)
@@ -106,12 +129,13 @@ priv fn AttnWeights.apply(a: AttnWeights, x: [f32], t: u64, pe: [f32]) -> Vec<f3
     all
 }
 
-/// Mixes the values of all moments as the weights say: t x (heads * d).
+/// Mixes the values of all kept and new moments as the weights say: t x (heads * d).
 priv fn weighted(wts: [f32], heads: u64, t: u64, v: [f32], d: u64) -> Vec<f32> needs { std.tasks.Tasks } {
-    let vd = v.len() / t
+    let tk = wts.len() / heads / t
+    let vd = v.len() / tk
     let out: Vec<f32> = Vec.filled(t * heads * d, 0.0f32)
     for hh in 0..heads {
-        let part = Strips.build(d, t, [], { c, j => v[j * vd + hh * d + c] }).times(wts[hh * t * t..(hh + 1) * t * t], t, t)
+        let part = Strips.build(d, tk, [], { c, j => v[j * vd + hh * d + c] }).times(wts[hh * t * tk..(hh + 1) * t * tk], t, tk)
         for i in 0..t { for c in 0..d { out[i * heads * d + hh * d + c] = part[i * d + c] } }
     }
     out
@@ -119,8 +143,8 @@ priv fn weighted(wts: [f32], heads: u64, t: u64, v: [f32], d: u64) -> Vec<f32> n
 
 pub struct SelfAttn { pub inp: Strips, pub out: Strips, pub heads: u64 }
 
-priv fn SelfAttn.add_to(s: SelfAttn, mut x: Vec<f32>, t: u64, wts: [f32]) needs { std.tasks.Tasks } {
-    let v = s.inp.rows(x, t)
+priv fn SelfAttn.add_to(s: SelfAttn, mut x: Vec<f32>, t: u64, wts: [f32], mut kept: Vec<f32>) needs { std.tasks.Tasks } {
+    let v = after_kept(mut kept, s.inp.rows(x, t))
     let o = weighted(wts, s.heads, t, v, s.inp.n_out / s.heads)
     let y = s.out.rows(o, t)
     add_into(mut x, y)
@@ -128,14 +152,14 @@ priv fn SelfAttn.add_to(s: SelfAttn, mut x: Vec<f32>, t: u64, wts: [f32]) needs 
 
 pub struct NonlinAttn { pub inp: Strips, pub out: Strips, pub hid: u64 }
 
-priv fn NonlinAttn.add_to(n: NonlinAttn, mut x: Vec<f32>, t: u64, wts: [f32]) needs { std.tasks.Tasks } {
+priv fn NonlinAttn.add_to(n: NonlinAttn, mut x: Vec<f32>, t: u64, wts: [f32], mut kept: Vec<f32>) needs { std.tasks.Tasks } {
     let hid = n.hid
     let z = n.inp.rows(x, t)
     let xs: Vec<f32> = Vec.filled(t * hid, 0.0f32)
     for i in 0..t { for c in 0..hid { xs[i * hid + c] = z[i * 3 * hid + c] } }
     tanh_all(mut xs.view_of_mut())
     for i in 0..t { for c in 0..hid { xs[i * hid + c] = xs[i * hid + c] * z[i * 3 * hid + hid + c] } }
-    let o = weighted(wts[0..t * t], 1, t, xs, hid)
+    let o = weighted(wts, 1, t, after_kept(mut kept, move xs), hid)
     for i in 0..t { for c in 0..hid { o[i * hid + c] = o[i * hid + c] * z[i * 3 * hid + 2 * hid + c] } }
     let y = n.out.rows(o, t)
     add_into(mut x, y)
@@ -156,7 +180,8 @@ pub struct ConvMod {
     pub kernel: u64
 }
 
-priv fn ConvMod.add_to(m: ConvMod, mut x: Vec<f32>, t: u64) needs { std.tasks.Tasks } {
+/// `kept` has the half kernel of rows before these, or silence.
+priv fn ConvMod.add_to(m: ConvMod, mut x: Vec<f32>, t: u64, mut kept: Vec<f32>) needs { std.tasks.Tasks } {
     let d = m.dim
     let k = m.kernel
     let lp = k / 2
@@ -165,6 +190,7 @@ priv fn ConvMod.add_to(m: ConvMod, mut x: Vec<f32>, t: u64) needs { std.tasks.Ta
     for i in 0..t { for c in 0..d { g[i * d + c] = z[i * 2 * d + d + c] } }
     sigmoid_all(mut g.view_of_mut())
     for i in 0..t { for c in 0..d { g[i * d + c] = g[i * d + c] * z[i * 2 * d + c] } }
+    let all = after_kept(mut kept, move g)
     let y: Vec<f32> = Vec.filled(t * d, 0.0f32)
     std.tasks.par_for_chunks_mut(mut y.view_of_mut(), TOGETHER * d) { at, part =>
         let b: Vec<f32> = Vec.filled(d, 0.0f32)
@@ -174,12 +200,10 @@ priv fn ConvMod.add_to(m: ConvMod, mut x: Vec<f32>, t: u64) needs { std.tasks.Ta
                 part[r * d + c] = m.past_b[c]
                 b[c] = m.around_b[c]
             }
-            for u in 0..lp + 1 {
-                if i + u >= lp { add_scaled(mut part[r * d..(r + 1) * d], g[(i + u - lp) * d..(i + u - lp + 1) * d], m.past[u * d..(u + 1) * d]) }
-            }
+            for u in 0..lp + 1 { add_scaled(mut part[r * d..(r + 1) * d], all[(i + u) * d..(i + u + 1) * d], m.past[u * d..(u + 1) * d]) }
             for u in 0..k {
                 if i + u >= lp && i + u - lp < t {
-                    add_scaled(mut b.view_of_mut(), g[(i + u - lp) * d..(i + u - lp + 1) * d], m.around[u * d..(u + 1) * d])
+                    add_scaled(mut b.view_of_mut(), all[(i + u) * d..(i + u + 1) * d], m.around[u * d..(u + 1) * d])
                 }
             }
             let near_start = t < k || i < k
@@ -213,17 +237,17 @@ pub struct Layer {
     pub byp_mid: Vec<f32>
 }
 
-priv fn Layer.forward(l: Layer, mut x: Vec<f32>, t: u64, pe: [f32]) needs { std.tasks.Tasks } {
+priv fn Layer.forward(l: Layer, mut x: Vec<f32>, t: u64, pe: [f32], mut b: Behind, back: Back) needs { std.tasks.Tasks } {
     let orig = x.clone()
-    let w = l.attn.apply(x, t, pe)
+    let w = l.attn.apply(x, t, pe, mut b.keys, back)
     l.ff1.add_to(mut x, t)
-    l.nonlin.add_to(mut x, t, w)
-    l.sa1.add_to(mut x, t, w)
-    l.conv1.add_to(mut x, t)
+    l.nonlin.add_to(mut x, t, w[0..t * (back.left + t)], mut b.nonlin)
+    l.sa1.add_to(mut x, t, w, mut b.first)
+    l.conv1.add_to(mut x, t, mut b.conv1)
     l.ff2.add_to(mut x, t)
     bypass(orig, mut x, l.byp_mid)
-    l.sa2.add_to(mut x, t, w)
-    l.conv2.add_to(mut x, t)
+    l.sa2.add_to(mut x, t, w, mut b.second)
+    l.conv2.add_to(mut x, t, mut b.conv2)
     l.ff3.add_to(mut x, t)
     l.norm.apply(mut x)
     bypass(orig, mut x, l.byp)
@@ -246,25 +270,24 @@ priv fn downsample(x: [f32], t: u64, d: u64, w: [f32]) -> (Vec<f32>, u64) {
     (out, dt)
 }
 
-priv fn run_layers(layers: [Layer], mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
-    let np = 2 * t - 1
+priv fn Stack.run(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64, mut behind: Vec<Behind>, back: Back) needs { std.tasks.Tasks } {
+    let np = back.left + 2 * t - 1
     let pe: Vec<f32> = Vec.with_capacity(np * pos_dim)
-    for n in 0u64..np {
-        let v = n.to_f32() - (t - 1).to_f32()
-        for e in rel_pe(v, pos_dim) { pe.push(e) }
-    }
-    for l in layers { l.forward(mut x, t, pe) }
+    for n in 0..np { for e in rel_pe(n.to_f32() - (back.left + t - 1).to_f32(), pos_dim) { pe.push(e) } }
+    for i in 0..s.layers.len() { s.layers[i].forward(mut x, t, pe, mut behind[i], back) }
 }
 
-priv fn Stack.forward(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
+/// `left` and `blank` count rows of the first stack; a slower one has fewer.
+priv fn Stack.forward(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64, mut behind: Vec<Behind>, all: Back) needs { std.tasks.Tasks } {
     let d = s.dim
+    let back = Back { left: all.left / s.ds, blank: (all.blank + s.ds - 1) / s.ds }
     if s.ds == 1 {
-        run_layers(s.layers, mut x, t, pos_dim)
+        s.run(mut x, t, pos_dim, mut behind, back)
         return
     }
     let orig = x.clone()
     let (y, dt) = downsample(x, t, d, s.down)
-    run_layers(s.layers, mut y, dt, pos_dim)
+    s.run(mut y, dt, pos_dim, mut behind, back)
     for i in 0u64..t {
         let src = (i / s.ds) * d
         for c in 0u64..d { x[i * d + c] = y[src + c] }
@@ -317,51 +340,108 @@ priv fn conv3(x: [f32], t: u64, f: u64, cin: u64, w: Strips, st: u64, sf: u64, p
 
 priv const FW: u64 = 19
 priv const C3: u64 = 128
+/// Numbers in one row between the two halves of the front end, and how many rows the second looks to each side.
+priv const ROW: u64 = FW * C3
+priv const SIDE: u64 = 3
 
-priv fn Embed.forward(e: Embed, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+/// The first half: half as many rows as there were.
+priv fn Embed.look(e: Embed, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
     let (x0, t0, f0) = conv3(feats, t, 80, 1, e.c0, 1, 1, 1)
     let (x1, t1, f1) = conv3(x0, t0, f0, 8, e.c1, 2, 2, 0)
     let (x2, tc, _f2) = conv3(x1, t1, f1, 32, e.c2, 1, 2, 0)
-    let row = FW * C3
-    let y: Vec<f32> = Vec.filled(tc * row, 0.0f32)
+    (x2, tc)
+}
+
+/// The second half, for `t` rows from row `first` on. Outside of `x` there is silence.
+priv fn Embed.mix(e: Embed, x: [f32], first: u64, t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+    let row = ROW
+    let rows = x.len() / row
+    let y: Vec<f32> = Vec.filled(t * row, 0.0f32)
     std.tasks.par_for_chunks_mut(mut y.view_of_mut(), 8 * row) { at, part =>
         for r in 0..part.len() / row {
-            let i = at * 8 + r
+            let i = first + at * 8 + r
             for f in 0..FW {
                 let to = r * row + f * C3
                 for c in 0..C3 { part[to + c] = e.dw_b[c] }
                 for dt in 0..7u64 {
-                    if i + dt < 3 || i + dt - 3 >= tc { continue }
+                    if i + dt < SIDE || i + dt - SIDE >= rows { continue }
                     for df in 0..7u64 {
                         if f + df < 3 || f + df - 3 >= FW { continue }
-                        let from = (i + dt - 3) * row + (f + df - 3) * C3
+                        let from = (i + dt - SIDE) * row + (f + df - 3) * C3
                         let k = (dt * 7 + df) * C3
-                        add_scaled(mut part[to..to + C3], x2[from..from + C3], e.dw[k..k + C3])
+                        add_scaled(mut part[to..to + C3], x[from..from + C3], e.dw[k..k + C3])
                     }
                 }
             }
         }
     }
-    let h = e.pw1.rows(y, tc * FW)
+    let h = e.pw1.rows(y, t * FW)
     swoosh_l(mut h)
-    let z = e.pw2.rows(h, tc * FW)
-    add_into(mut z, x2)
-    let o = e.out.rows(z, tc)
+    let z = e.pw2.rows(h, t * FW)
+    add_into(mut z, x[first * row..(first + t) * row])
+    let o = e.out.rows(z, t)
     e.norm.apply(mut o)
-    (o, tc)
+    o
 }
 
 pub struct Encoder { pub embed: Embed, pub stacks: Vec<Stack>, pub out_down: Vec<f32>, pub lang_vec: Vec<f32>, pub pos_dim: u64 }
 
-/// Full-context encoder output (25 Hz frames x 512) for fbank features (t x 80).
+/// What the encoder keeps between two bits of the same sound.
+pub struct Trail {
+    /// The last rows between the two halves of the front end.
+    priv rows: Vec<f32>
+    priv layers: Vec<Vec<Behind>>
+    /// How many rows it can look back, and how many there have been.
+    priv left: u64
+    priv passed: u64
+}
+
+priv fn silence(n: u64) -> Vec<f32> { Vec.filled(n, 0.0f32) }
+
+/// Nothing was heard yet. With `left` 0 it is for a sound that comes whole.
+pub fn Encoder.trail(m: Encoder, left: u64) -> Trail {
+    let layers: Vec<Vec<Behind>> = []
+    for s in m.stacks {
+        let n = left / s.ds
+        layers.push([Behind {
+            keys: silence(n * l.attn.heads * l.attn.qd), nonlin: silence(n * l.nonlin.hid), first: silence(n * l.sa1.inp.n_out),
+            second: silence(n * l.sa2.inp.n_out), conv1: silence(l.conv1.kernel / 2 * s.dim), conv2: silence(l.conv2.kernel / 2 * s.dim),
+        } for l in s.layers])
+    }
+    Trail { rows: silence(if left == 0 { 0 } else { SIDE * ROW }), layers, left, passed: 0 }
+}
+
+/// A whole sound: what was heard at every moment (25 a second, 512 numbers each), from its features (t x 80).
 pub fn Encoder.encode(m: Encoder, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
-    let (e, tc) = m.embed.forward(feats, t)
+    let (x, tc) = m.embed.look(feats, t)
+    let e = m.embed.mix(x, 0, tc)
+    x = []
+    let whole = m.trail(0)
+    m.through(move e, tc, mut whole)
+}
+
+/// The next bit of a sound: a window of features that begins 13 rows before the last one ended.
+pub fn Encoder.encode_next(m: Encoder, feats: [f32], t: u64, mut trail: Trail) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+    let (x, tc) = m.embed.look(feats, t)
+    let rows = std.mem.take(mut trail.rows)
+    rows.append_move(move x)
+    let new = tc - SIDE
+    let e = m.embed.mix(rows, SIDE, new)
+    trail.rows = rows[new * ROW..(new + SIDE) * ROW].to_vec()
+    m.through(move e, new, mut trail)
+}
+
+/// Through all the stacks.
+priv fn Encoder.through(m: Encoder, move e: Vec<f32>, tc: u64, mut trail: Trail) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+    let back = Back { left: trail.left, blank: if trail.passed < trail.left { trail.left - trail.passed } else { 0 } }
+    trail.passed += tc
     let d0 = m.stacks[0].dim
     for i in 0u64..tc { for c in 0u64..d0 { e[i * d0 + c] += m.lang_vec[c] } }
     let outs: Vec<Vec<f32>> = []
     let cur = e
     let cd = d0
-    for s in m.stacks {
+    for k in 0..m.stacks.len() {
+        let s = m.stacks[k]
         if s.dim != cd {
             let y: Vec<f32> = Vec.filled(tc * s.dim, 0.0f32)
             let mm = if s.dim < cd { s.dim } else { cd }
@@ -369,7 +449,7 @@ pub fn Encoder.encode(m: Encoder, feats: [f32], t: u64) -> (Vec<f32>, u64) needs
             cur = y
             cd = s.dim
         }
-        s.forward(mut cur, tc, m.pos_dim)
+        s.forward(mut cur, tc, m.pos_dim, mut trail.layers[k], back)
         outs.push(cur.clone())
     }
     // full-dim output: the last stack, then the extra channels of earlier, wider stacks

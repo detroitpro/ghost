@@ -82,14 +82,15 @@ test "an array's own clean voice is taken alone" {
 pub struct Look { turn: u64, glimpse: tinyasr.Glimpse }
 
 /// What was read in it.
-pub struct Seen { turn: u64, stretch: u64, end: u64, words: ghost.Words }
+pub struct Seen { turn: u64, stretch: u64, end: u64, words: ghost.Words, last: Option<u64> }
 
 /// Reads glimpses, one at a time. In a task of its own, so that the one that gathers the sound never waits for it.
 pub fn glance(m: tinyasr.Model, w: Wires) needs { std.tasks.Tasks } {
     while (try w.looks.recv()) is .Ok(l) {
         let spent = tinyasr.Spent {}
-        let words = ghost.Words.of(m.read(l.glimpse.sound, mut spent))
-        let _ = w.seen.send(Seen { turn: l.turn, stretch: l.glimpse.stretch, end: l.glimpse.end, words })
+        let pieces = m.pieces_in(l.glimpse.sound, mut spent)
+        let last: Option<u64> = if tinyasr.last_moment(pieces) is .Some(at) { .Some(l.glimpse.moment(at)) } else { .None }
+        let _ = w.seen.send(Seen { turn: l.turn, stretch: l.glimpse.stretch, end: l.glimpse.end, words: ghost.Words.of(m.text_of(pieces)), last })
     }
 }
 
@@ -121,7 +122,7 @@ pub fn read(m: tinyasr.Model, v: tinyasr.Vad, tongue: str, w: Wires)
                     if away is .Some(a) && s.turn == turn { rest = d.heard() + 2 * (d.heard() - std.num.min(a.since, d.heard())) }
                     away = .None
                     if s.turn == turn {
-                        d.glimpsed(s.stretch, s.end, s.words.reveal().to_owned())
+                        d.glimpsed(s.stretch, s.end, s.words.reveal().to_owned(), s.last)
                         news = true
                     }
                 }
@@ -137,7 +138,7 @@ pub fn read(m: tinyasr.Model, v: tinyasr.Vad, tongue: str, w: Wires)
                 while away is .Some(a) && a.turn == turn && d.is_all(a.stretch, a.end) {
                     let s = w.seen.recv() catch { std.sync.ChannelClosed => break }
                     away = .None
-                    if s.turn == turn { d.glimpsed(s.stretch, s.end, s.words.reveal().to_owned()) }
+                    if s.turn == turn { d.glimpsed(s.stretch, s.end, s.words.reveal().to_owned(), s.last) }
                 }
                 let _ = w.words.send(ghost.Words.of(d.finish(m)))
                 d = tinyasr.Dictation.new()

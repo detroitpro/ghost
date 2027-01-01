@@ -1,0 +1,197 @@
+/// The window: both ways side by side, and under them what was typed in the end.
+namespace live_try
+
+priv const WIDTH: u16 = 940
+priv const HEIGHT: u16 = 560
+priv const RED: look.Light = look.Light { r: 1.0, g: 0.231, b: 0.18 }
+priv const DIM: look.Light = look.Light { r: 0.82, g: 0.6, b: 0.553 }
+priv const EDGE: look.Light = look.Light { r: 0.416, g: 0.102, b: 0.082 }
+priv const DARK: look.Light = look.Light { r: 0.07, g: 0.012, b: 0.014 }
+/// Words only the live mode has heard yet.
+priv const NEWEST: look.Light = look.Light { r: 1.0, g: 0.45, b: 0.38 }
+priv const TEXT: f32 = 17.0
+priv const LINE: f32 = 25.0
+
+@derive(Copy, Eq, Show)
+priv enum State { Ready, Opening, Listening, Finishing, Done }
+
+priv struct Picture {
+    state: State
+    today_whole: str
+    whole: str
+    newest: str
+    typed: str
+    note: str
+    today: Lane
+    live: Lane
+    said: Vec<tinyasr.Timed>
+    /// How many of the two are done.
+    done: u64
+    begun: u64
+    talked: u64
+    level: f32
+}
+
+priv fn Picture.new(state: State) -> Picture {
+    Picture { state, today_whole: "", whole: "", newest: "", typed: "", note: "", today: Lane.new(), live: Lane.new(), said: [], done: 0, begun: 0, talked: 0, level: 0.0 }
+}
+
+/// Until the user closes it.
+pub fn show(w: Wires) needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { x11.Error } {
+    let letters = look.Letters.new() catch { _ => fail .Broken("the font") }
+    let p = Picture.new(.Ready)
+    let win = window.Window.open(window.Options { title: "Ghost live test", app: "ghost-live-test", width: WIDTH, height: HEIGHT })?
+    defer window.Window.close(move win)
+    let ground = look.Canvas.sized(WIDTH, HEIGHT)
+    ground.round(look.Box { left: 0.0, top: 0.0, width: WIDTH.to_f32(), height: HEIGHT.to_f32() }, 14.0, EDGE, 1.0)
+    ground.round(look.Box { left: 1.0, top: 1.0, width: WIDTH.to_f32() - 2.0, height: HEIGHT.to_f32() - 2.0 }, 13.0, look.NIGHT, 1.0)
+    let on = look.Canvas.sized(WIDTH, HEIGHT)
+    let stale = true
+    loop {
+        std.sys.Clock.sleep(std.time.Duration { ns: 30_000_000 })
+        win.glance()?
+        while win.has_more() {
+            let pressed = match win.next()? {
+                .Close => return,
+                .Stroke(.Key(.Escape)) => return,
+                .Stroke(.Letter(c)) => c == std.text.Char(' '),
+                .Stroke(.Key(.Enter)) => true,
+                .Press { y, .. } => {
+                    if y < 60.0 { win.drag()? }
+                    y > 430.0
+                },
+                _ => false,
+            }
+            stale = true
+            if !pressed { continue }
+            if p.state is .Ready | .Done {
+                p = Picture.new(.Opening)
+                let _ = w.orders.send(.Start)
+            } else if p.state == .Listening {
+                p.state = .Finishing
+                p.talked = (std.sys.Clock.now() - p.begun) / MS
+                let _ = w.orders.send(.Stop)
+            }
+        }
+        while w.news.try_recv() is .Ok(news) {
+            stale = true
+            let now = std.sys.Clock.now()
+            let at = (now - std.num.min(p.begun, now)) / MS
+            match news.what {
+                .Listening => if p.state == .Opening {
+                    p.state = .Listening
+                    p.begun = now
+                },
+                .Words { whole, newest } => if news.live {
+                    p.live.show("$whole $newest", at)
+                    p.whole = whole.clone()
+                    p.newest = newest.clone()
+                } else {
+                    p.today.show(whole, at)
+                    p.today_whole = whole.clone()
+                },
+                .Done { text, said, work } => {
+                    if news.live {
+                        p.live.work = work
+                        p.live.talk = p.talked
+                    } else {
+                        p.typed = text.clone()
+                        p.said = said.clone()
+                        p.today.work = work
+                        p.today.talk = p.talked
+                    }
+                    p.done += 1
+                    if p.done == 2 {
+                        p.state = .Done
+                        for (name, lane) in [("today", p.today.clone()), ("live", p.live.clone())] {
+                            std.sys.Stdio.eprintln("$name: ${lane.says()}")
+                        }
+                    }
+                },
+                .Broken(why) => {
+                    p.note = why.clone()
+                    p.state = .Done
+                },
+            }
+        }
+        if p.state == .Listening {
+            p.level = std.f32.max(w.loud.with({ l => l.load(.Relaxed) }).to_f32() / 32768.0, p.level * 0.85)
+            stale = true
+        }
+        if !stale { continue }
+        stale = false
+        on.pixels = ground.pixels.clone()
+        p.draw(mut letters, mut on)
+        win.draw(on.pixels)?
+    }
+}
+
+priv fn Picture.draw(p: Picture, mut l: look.Letters, mut on: look.Canvas) {
+    let half = (WIDTH.to_f32() - 72.0) / 2.0
+    let right = 48.0 + half
+    card(mut on, look.Box { left: 24.0, top: 24.0, width: half, height: 390.0 })
+    card(mut on, look.Box { left: right, top: 24.0, width: half, height: 390.0 })
+    l.draw(mut on, "TODAY", 42.0, 54, 15.0, RED, 1.0)
+    l.draw(mut on, "Ghost reads everything again and again", 42.0, 74, 12.5, DIM, 1.0)
+    l.draw(mut on, "LIVE MODE", right + 18.0, 54, 15.0, RED, 1.0)
+    l.draw(mut on, "hears each bit once (red), and reads it again when you pause", right + 18.0, 74, 12.5, DIM, 1.0)
+    words(mut l, mut on, p.today_whole, "", 42.0, half - 36.0)
+    words(mut l, mut on, p.whole, p.newest, right + 18.0, half - 36.0)
+    if p.state == .Done && !p.typed.is_empty() {
+        for (lane, x) in [(p.today.clone(), 42.0f32), (p.live.clone(), right + 18.0)] {
+            l.draw(mut on, lane.says(), x, 399, 12.5, look.INK, 1.0)
+        }
+        l.draw(mut on, later(p.today.waits(p.typed, p.said), p.live.waits(p.typed, p.said)), right + 18.0, 380, 12.5, look.INK, 1.0)
+    }
+    let (title, hint) = match p.state {
+        .Ready => ("PRESS SPACE AND TALK", "Space again when you are done. Esc closes this. Nothing is saved or typed."),
+        .Opening => ("OPENING THE MICROPHONE ...", ""),
+        .Listening => ("LISTENING", "Space when you are done."),
+        .Finishing => ("READING THE END ...", ""),
+        .Done => ("WHAT GHOST WOULD TYPE", ""),
+    }
+    l.draw(mut on, title, 24.0, 446, 13.0, RED, 1.0)
+    if p.state == .Listening {
+        let wide = std.f32.clamp(std.f32.sqrt(p.level) * 200.0, 2.0, 200.0)
+        on.round(look.Box { left: 120.0, top: 437.0, width: wide, height: 8.0 }, 4.0, RED, 0.9)
+    }
+    let below = if !p.note.is_empty() { p.note.clone() } else if p.state == .Done { p.typed.clone() } else { hint.clone() }
+    let lines = l.lines(below, 14.5, WIDTH.to_f32() - 48.0)
+    let first = if lines.len() > 3 { lines.len() - 3 } else { 0 }
+    for i in first..lines.len() { l.draw(mut on, lines[i], 24.0, 470 + 21 * (i - first).to_i64(), 14.5, look.INK, 1.0) }
+    if p.state == .Done { l.draw(mut on, "Space: once more.  Esc: close.", 24.0, 542, 12.5, DIM, 1.0) }
+}
+
+/// How much later or sooner the live words come than the others.
+priv fn later(today: [i64], live: [i64]) -> str {
+    if today.len() == 0 || live.len() == 0 { return "" }
+    let ms = live[live.len() / 2] - today[today.len() / 2]
+    let much = if ms < 0 { -ms } else { ms }
+    "Words come ${much / 1000}.${much % 1000 / 100} s ${if ms < 0 { "sooner" } else { "later" }} than on the left."
+}
+
+fn Lane.says(l: Lane) -> str { "${l.changed} words changed later. At work ${l.work * 100 / std.num.max(l.talk, 1)}% of the time." }
+
+priv fn card(mut on: look.Canvas, b: look.Box) {
+    on.round(b, 10.0, EDGE, 1.0)
+    on.round(look.Box { left: b.left + 1.0, top: b.top + 1.0, width: b.width - 2.0, height: b.height - 2.0 }, 9.0, DARK, 1.0)
+}
+
+/// The end of a text, in two colours.
+priv fn words(mut l: look.Letters, mut on: look.Canvas, whole: str, newest: str, x: f32, width: f32) {
+    let all = "$whole $newest"
+    let old: u64 = 0
+    for w in whole.split(" ") { if !w.is_empty() { old += 1 } }
+    let lines = l.lines(all, TEXT, width)
+    let first = if lines.len() > 10 { lines.len() - 10 } else { 0 }
+    let n: u64 = 0
+    let space = l.width(" ", TEXT)
+    for i in 0..lines.len() {
+        let pen = x
+        for w in lines[i].split(" ") {
+            if i >= first { l.draw(mut on, w, pen, (108.0 + LINE * (i - first).to_f32()).to_i64(), TEXT, if n < old { look.INK } else { NEWEST }, 1.0) }
+            pen += l.width(w, TEXT) + space
+            n += 1
+        }
+    }
+}

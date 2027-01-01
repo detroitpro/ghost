@@ -1,0 +1,89 @@
+/// The model's own live mode: it takes the sound in bits of a third of a second, each only once, and says at once what it
+/// heard. It never goes back, so a word it got wrong stays wrong. Reading the sound whole is better, and later.
+///
+/// Ported from TinyASR's model.rs (`Stream`).
+namespace tinyasr
+
+/// A window of features is 13 rows longer than the step to the next one.
+priv const OVER: u64 = 13
+/// Samples between two rows of features, and what the first row that isn't there yet needs.
+priv const STEP: u64 = 160
+priv const REACH: u64 = 280
+
+pub struct Stream {
+    /// The sound from row `first` of the features on, and the rows from `done` on that no window has used up.
+    priv sound: Vec<f32>
+    priv first: u64
+    priv rows: Vec<f32>
+    /// Rows of features so far.
+    priv made: u64
+    priv trail: Trail
+    priv words: Following
+}
+
+pub fn Stream.new(m: Model) -> Stream needs { std.tasks.Tasks } {
+    Stream { sound: [], first: 0, rows: [], made: 0, trail: m.encoder.trail(m.left), words: m.speller.following() }
+}
+
+/// Takes more sound (16 kHz, one channel). True when it listened to another bit, which takes a few hundredths of a second.
+pub fn Stream.add(mut s: Stream, m: Model, more: [f32]) -> bool needs { std.tasks.Tasks } {
+    for x in more { s.sound.push(x) }
+    let n = s.first * STEP + s.sound.len()
+    let ready = if n < REACH { 0 } else { (n - REACH) / STEP + 1 }
+    while s.made < ready {
+        m.front.frame(s.sound, s.made - s.first, mut s.rows)
+        s.made += 1
+    }
+    // A row begins a little before its place, so one more is kept.
+    if s.made > s.first + 1 {
+        s.sound = s.sound[(s.made - 1 - s.first) * STEP..s.sound.len()].to_vec()
+        s.first = s.made - 1
+    }
+    let window = (2 * m.chunk + OVER) * 80
+    let listened = false
+    while s.rows.len() >= window {
+        let (enc, t) = m.encoder.encode_next(s.rows[0..window], 2 * m.chunk + OVER, mut s.trail)
+        s.rows = s.rows[2 * m.chunk * 80..s.rows.len()].to_vec()
+        m.speller.follow(mut s.words, enc, t)
+        listened = true
+    }
+    listened
+}
+
+/// The sound is over: silence goes after it, so that the last words come out.
+pub fn Stream.finish(mut s: Stream, m: Model) needs { std.tasks.Tasks } {
+    let _ = s.add(m, Vec.filled(std.num.max((2 * m.chunk + OVER) * STEP, 16000), 0.0f32))
+}
+
+/// Every piece so far, each with the moment it was heard.
+pub fn Stream.heard(s: Stream) -> Vec<Heard> { s.words.heard() }
+
+/// Everything it heard, as text.
+pub fn Stream.text(s: Stream, m: Model) -> str { m.text_of(s.words.heard()) }
+
+/// Words this soon (25 a second) after the last one of `before` can be the same ones again: the two don't agree on when a word was.
+priv const SOON: u64 = 20
+
+/// What it heard after the words that were already read whole. `before` is their text, and the last of them ended at `until`.
+pub fn newest(words: [Timed], before: str, until: Option<u64>) -> str {
+    let known = [bare(w) for w in before.split(" ")]
+    let last = known[(if known.len() > 3 { known.len() - 3 } else { 0 })..known.len()]
+    let (i, j): (u64, u64) = (0, 0)
+    if until is .Some(end) {
+        while i < words.len() && words[i].from <= end { i += 1 }
+        while i < words.len() && words[i].from < end + SOON {
+            let w = bare(words[i].word)
+            let same: Option<u64> = .None
+            for k in j..last.len() {
+                if last[k] == w || (!last[k].is_empty() && w.len() >= 2 && (last[k].starts_with(w) || w.starts_with(last[k]))) {
+                    same = .Some(k)
+                    break
+                }
+            }
+            let .Some(k) = same else { break }
+            j = k + 1
+            i += 1
+        }
+    }
+    std.text.join([w.word.clone() for w in words[i..words.len()]], " ")
+}

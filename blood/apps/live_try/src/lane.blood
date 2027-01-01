@@ -1,0 +1,100 @@
+/// How good one way of showing words is: when each word came, and how many were taken back.
+namespace live_try
+
+/// A word at one place in the text, and when (in milliseconds) it came there.
+priv struct Came { word: str, at: u64 }
+
+pub struct Lane {
+    priv words: Vec<str>
+    /// For each place, every word that was there.
+    priv came: Vec<Vec<Came>>
+    /// Words that became others after they were shown.
+    pub changed: u64
+    /// How long it was at work, and how long someone talked, in milliseconds.
+    pub work: u64
+    pub talk: u64
+}
+
+pub fn Lane.new() -> Lane { Lane { words: [], came: [], changed: 0, work: 0, talk: 0 } }
+
+priv fn bare_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for w in text.split(" ") {
+        let b = tinyasr.bare(w)
+        if !b.is_empty() { words.push(b) }
+    }
+    words
+}
+
+/// Takes the text as it is shown at `now`.
+pub fn Lane.show(mut l: Lane, text: str, now: u64) {
+    let words = bare_words(text)
+    l.changed += taken_back(l.words, words)
+    for i in 0..words.len() {
+        if i == l.came.len() { l.came.push([]) }
+        if i >= l.words.len() || l.words[i] != words[i] { l.came[i].push(Came { word: words[i].clone(), at: now }) }
+    }
+    l.words = words
+}
+
+/// How many of the `old` words aren't there any more. More words at the end are no change, and neither is the rest of a word.
+pub fn taken_back(old: [str], new: [str]) -> u64 {
+    let same: u64 = 0
+    while same < old.len() && same < new.len() && old[same] == new[same] { same += 1 }
+    let (a, b) = (old[same..old.len()], new[same..new.len()])
+    if a.len() == 0 { return 0 }
+    // The fewest changes that make the old words the beginning of the new ones.
+    let row: Vec<u64> = [j for j in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let grown = i + 1 == a.len() && b[j].starts_with(a[i])
+            let here = std.num.min(std.num.min(row[j + 1], row[j]) + 1, corner + (if a[i] == b[j] || grown { 0 } else { 1 }))
+            corner = row[j + 1]
+            row[j + 1] = here
+        }
+    }
+    row.fold(a.len(), { least, x => std.num.min(least, x) })
+}
+
+/// When each word that turned out right was first shown, in milliseconds after the model says it was spoken. That is no true wait:
+/// the model's moments are a little late. But two ways can be compared. `typed` is the text in the end, `said` its words with
+/// their moments (25 a second).
+pub fn Lane.waits(l: Lane, typed: str, said: [tinyasr.Timed]) -> Vec<i64> {
+    let waits: Vec<i64> = []
+    let right = bare_words(typed)
+    let j: u64 = 0
+    for i in 0..std.num.min(right.len(), l.came.len()) {
+        // The same word among the next few.
+        let k = j
+        while k < said.len() && k < j + 5 && tinyasr.bare(said[k].word) != right[i] { k += 1 }
+        if k == said.len() || k == j + 5 { continue }
+        j = k + 1
+        for c in l.came[i] {
+            if c.word == right[i] {
+                waits.push(c.at.to_i64() - (said[k].from * 40).to_i64())
+                break
+            }
+        }
+    }
+    waits.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    waits
+}
+
+test "more words are no change, others are" {
+    assert taken_back(["a", "b"], ["a", "b", "c"]) == 0
+    assert taken_back(["a", "b"], ["a", "x", "c"]) == 1
+    assert taken_back(["a", "b", "c"], ["a", "c", "d"]) == 1
+    assert taken_back(["a", "b", "c"], ["a"]) == 2
+    assert taken_back(["the", "sl"], ["the", "slow", "commun"]) == 0
+}
+
+test "a wait is from the start of a word to when it was shown and right" {
+    let l = Lane.new()
+    l.show("One", 900)
+    l.show("One, too", 1500)
+    l.show("One, two three", 2600)
+    let said = [tinyasr.Timed { word: "One", from: 5, to: 10 }, tinyasr.Timed { word: "two", from: 20, to: 25 }, tinyasr.Timed { word: "three", from: 40, to: 50 }]
+    assert l.waits("One two three.", said) == [700, 1000, 1800] && l.changed == 1
+}

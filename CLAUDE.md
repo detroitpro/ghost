@@ -36,5 +36,6 @@ make try-gnome  # after changing how Ghost talks to the desktop: dictates in a G
 
 - `main` takes only pull requests that pass CI. A merge to `main` is released the next night.
 - Numbers on the website and in the README come from `docs/numbers.md`. Measure again after anything that could change one.
+- A newer Blood gets a row in the README, measured before and after: [how](docs/numbers.md#a-newer-blood).
 - Before someone tries something on their own computer, look at that desktop's settings. A key that is in use elsewhere never reaches Ghost.
 - Never run a blanket `git clean`.

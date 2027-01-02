@@ -84,6 +84,17 @@ The last version that had them is [2026.12.12](https://github.com/detroitpro/gho
 `~/.config/autostart/blood-ghost.desktop`, `~/.local/share/applications/blood-ghost*.desktop` and
 `~/.local/share/gnome-shell/extensions/ghost@heyghost.app`. What it kept stays until you delete that too.
 
+## New Blood
+
+Blood is young and changes every few days. Each time Ghost moves to a newer one, we measure the same Ghost before and after. So this is
+what the compiler did, and nobody else.
+
+| Blood | In Ghost | Program | Memory | Processor time for a dictation | Letting go of the key to the words |
+|---|---|---|---|---|---|
+| 0.0.28 → **0.0.30** | 2027.1.2, January 2, 2027 | 7.5 → **6.9 MB** | 299 MB, no change | 0.68 s, no change | 0.08 s, no change |
+
+The program is without the speech model, the memory with it. [How we measure it](docs/numbers.md#a-newer-blood).
+
 ## Work on it
 
 [blood/README.md](blood/README.md) says what is where, how to build it and how to test it. [CONTRIBUTING.md](CONTRIBUTING.md) is about
